@@ -78,8 +78,8 @@ export async function records(ctx: Ctx) {
       WHERE ${sqlWhere} ORDER BY s.entry_date DESC, s.created_at DESC LIMIT ? OFFSET ?`, ...fromArgs, ...args, PAGE, (page - 1) * PAGE),
     first<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${salesFrom} WHERE ${sqlWhere} LIMIT ${COUNT_CAP + 1})`, ...fromArgs, ...args),
   ]);
-  const items = rows.length ? await all<any>(ctx.db, `SELECT id, sale_id, product_id, name, qty, returned_qty, unit_price, line_total FROM sale_items
-      WHERE sale_id IN (${placeholders(rows)}) ORDER BY rowid`, ...rows.map((r) => r.id)) : [];
+  const items = rows.length ? await all<any>(ctx.db, `SELECT si.id, si.sale_id, si.product_id, si.name, si.qty, si.returned_qty, si.unit_price, si.line_total, p.unit, p.unit_grams
+      FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id IN (${placeholders(rows)}) ORDER BY si.rowid`, ...rows.map((r) => r.id)) : [];
   for (const r of rows) {
     r.items = items.filter((i) => i.sale_id === r.id);
     r.methods = String(r.methods ?? '').split(',').filter(Boolean);

@@ -126,7 +126,7 @@ export async function getSale(ctx: Ctx) {
   if (!s) throw new HttpError(404, 'Sale not found');
   bizScope(ctx, s.business_id);
   const [items, payments, returns] = await Promise.all([
-    all(ctx.db, 'SELECT * FROM sale_items WHERE sale_id = ? ORDER BY rowid', s.id),
+    all(ctx.db, 'SELECT si.*, p.unit, p.unit_grams FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = ? ORDER BY si.rowid', s.id),
     all(ctx.db, 'SELECT sp.*, pm.name AS method_name FROM sale_payments sp JOIN payment_methods pm ON pm.id = sp.method_id WHERE sale_id = ?', s.id),
     all(ctx.db, `SELECT r.*, pm.name AS refund_method_name, u.full_name AS created_by_name FROM sale_returns r LEFT JOIN payment_methods pm ON pm.id = r.refund_method_id
                  JOIN users u ON u.id = r.created_by WHERE sale_id = ? ORDER BY r.created_at`, s.id),
@@ -237,7 +237,13 @@ export async function createPurchase(ctx: Ctx) {
       tank = tanks.find((t) => t.id === String(i.tank) && t.product_id === p.id);
       if (!tank) throw bad(`Choose the ${p.name} tank receiving the delivery`);
     }
-    return { p, tank, qty: qty(i.qty, `Quantity of ${p.name}`, { positive: true }), total: cents(i.total, `Cost of ${p.name}`) };
+    // Bought by the pack (2 bags of 25 kg): stock goes in as selling units (2 × 100 nus-rodol).
+    if (i.packs !== undefined && i.packs !== null && i.packs !== '') {
+      if (!(p.pack_units > 0)) throw bad(`${p.name} has no pack size. Set it in Products & Stock (sold by weight), or enter the quantity.`);
+      const packs = qty(i.packs, `Packs of ${p.name}`, { positive: true });
+      return { p, tank, packs, qty: Math.round(packs * p.pack_units * 1000) / 1000, total: cents(i.total, `Cost of ${p.name}`) };
+    }
+    return { p, tank, packs: null, qty: qty(i.qty, `Quantity of ${p.name}`, { positive: true }), total: cents(i.total, `Cost of ${p.name}`) };
   });
   const total = lines.reduce((s: number, l: any) => s + l.total, 0);
   const paid = cents(b.paid ?? 0, 'Amount paid');
@@ -252,11 +258,11 @@ export async function createPurchase(ctx: Ctx) {
           VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM purchases WHERE business_id = ?), ?,?,?,?,?,?,?,?,?)`,
     id, business, business, date, supplier?.id, str(b.invoiceRef, 'Invoice number', { max: 60 }), total, paid, method, str(b.note, 'Note', { max: 300 }), ctx.user.id, nowIso());
   for (const l of lines) {
-    tx.run('INSERT INTO purchase_items (id, purchase_id, product_id, tank_id, qty, line_total) VALUES (?,?,?,?,?,?)', newId(), id, l.p.id, l.tank?.id, l.qty, l.total);
+    tx.run('INSERT INTO purchase_items (id, purchase_id, product_id, tank_id, qty, line_total, pack_qty) VALUES (?,?,?,?,?,?,?)', newId(), id, l.p.id, l.tank?.id, l.qty, l.total, l.packs);
     tx.run(REPRICE, l.qty, l.total, l.qty, l.p.id);
     tx.stock({ business, product: l.p.id, tank: l.tank?.id, date, type: 'purchase', qty: l.qty, unitCost: l.total / l.qty, value: l.total, refType: 'purchase', refId: id });
   }
-  const memo = `${business === 'fuel' ? 'Fuel delivery' : 'Purchase'}${supplier ? ` from ${supplier.name}` : ''}: ${lines.map((l: any) => `${l.qty} ${l.p.unit} ${l.p.name}`).join(', ')}`.slice(0, 300);
+  const memo = `${business === 'fuel' ? 'Fuel delivery' : 'Purchase'}${supplier ? ` from ${supplier.name}` : ''}: ${lines.map((l: any) => `${l.packs ? `${l.packs} ${l.p.pack_name} (${l.qty} ${l.p.unit})` : `${l.qty} ${l.p.unit}`} ${l.p.name}`).join(', ')}`.slice(0, 300);
   tx.journal({ business, date, type: 'purchase', refType: 'purchase', refId: id, memo, amount: total }, [
     { account: 'inventory', amount: total },
     { account: 'cash', amount: -paid, method },
@@ -271,7 +277,8 @@ export async function listPurchases(ctx: Ctx) {
   const { from, to } = dateRange(ctx);
   return all(ctx.db,
     `SELECT pu.*, s.name AS supplier_name, pm.name AS method_name, u.full_name AS created_by_name,
-            (SELECT GROUP_CONCAT((CASE WHEN pi.qty = CAST(pi.qty AS INTEGER) THEN CAST(pi.qty AS INTEGER) ELSE pi.qty END) || ' ' || p.unit || ' ' || p.name, ', ') FROM purchase_items pi JOIN products p ON p.id = pi.product_id WHERE pi.purchase_id = pu.id) AS items_text
+            (SELECT GROUP_CONCAT(CASE WHEN pi.pack_qty > 0 THEN (CASE WHEN pi.pack_qty = CAST(pi.pack_qty AS INTEGER) THEN CAST(pi.pack_qty AS INTEGER) ELSE pi.pack_qty END) || ' ' || COALESCE(p.pack_name, 'pack') || ' ' || p.name || ' (' || (CASE WHEN pi.qty = CAST(pi.qty AS INTEGER) THEN CAST(pi.qty AS INTEGER) ELSE pi.qty END) || ' ' || p.unit || ')'
+              ELSE (CASE WHEN pi.qty = CAST(pi.qty AS INTEGER) THEN CAST(pi.qty AS INTEGER) ELSE pi.qty END) || ' ' || p.unit || ' ' || p.name END, ', ') FROM purchase_items pi JOIN products p ON p.id = pi.product_id WHERE pi.purchase_id = pu.id) AS items_text
      FROM purchases pu LEFT JOIN suppliers s ON s.id = pu.supplier_id LEFT JOIN payment_methods pm ON pm.id = pu.method_id JOIN users u ON u.id = pu.created_by
      WHERE pu.business_id IN (${placeholders(scope)}) AND pu.entry_date BETWEEN ? AND ? ORDER BY pu.created_at DESC LIMIT 500`, ...scope, from, to);
 }

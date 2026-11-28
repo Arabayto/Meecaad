@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isWeighted, packText, stockText, weightOf } from '../components/weight';
 import { Plus, Trash2, Truck } from 'lucide-react';
 import { get, money, num, post, toCents } from '../api';
 import { useAuth } from '../contexts/AuthContext';
@@ -71,6 +72,9 @@ export function PurchasesPage() {
 }
 
 /** The purchase form (shown in a window from the New purchase button). */
+/** Bought by the pack (bag, sack): a product sold by weight with a pack size. */
+const byPack = (p: any) => Boolean(p && isWeighted(p) && Number(p.pack_units) > 0);
+
 function PurchaseForm({ isFuel, onDone }: { isFuel: boolean; onDone: () => void }) {
   const { business, today, activeMethods } = useAuth();
   const products = useLoad(() => get('/products', { business }), [business]);
@@ -95,7 +99,11 @@ function PurchaseForm({ isFuel, onDone }: { isFuel: boolean; onDone: () => void 
   const save = async () => {
     const r = await run((key) => post('/purchases', {
       business, date, supplier: supplier || undefined, invoiceRef, note, paid: paidC, method: paidC > 0 ? method : undefined,
-      items: lines.map((l) => ({ product: l.product, tank: l.tank || undefined, qty: Number(l.qty), total: toCents(l.total) })),
+      // Products sold by weight are bought by the pack: the server turns bags into selling units.
+      items: lines.map((l) => {
+        const p = stocked.find((x: any) => x.id === l.product);
+        return byPack(p) ? { product: l.product, packs: Number(l.qty), total: toCents(l.total) } : { product: l.product, tank: l.tank || undefined, qty: Number(l.qty), total: toCents(l.total) };
+      }),
     }, key), isFuel ? 'Delivery saved' : 'Purchase saved');
     if (r) onDone();
   };
@@ -117,15 +125,20 @@ function PurchaseForm({ isFuel, onDone }: { isFuel: boolean; onDone: () => void 
                     <tr key={i}>
                       <td><select className="form-select" value={l.product} onChange={(e) => setLine(i, { product: e.target.value, tank: '' })}>
                         <option value="">Choose…</option>
-                        {stocked.map((x: any) => <option key={x.id} value={x.id}>{x.name} ({num(x.stock_qty)} {x.unit} now)</option>)}
+                        {stocked.map((x: any) => <option key={x.id} value={x.id}>{x.name} ({stockText(x)} now)</option>)}
                       </select></td>
                       {isFuel && <td><select className="form-select" value={l.tank} onChange={(e) => setLine(i, { tank: e.target.value })}>
                         <option value="">Choose…</option>
                         {(tanks.data ?? []).filter((t: any) => t.product_id === l.product && t.active).map((t: any) => <option key={t.id} value={t.id}>{t.name} ({num(t.stock_qty)} / {num(t.capacity)} L)</option>)}
                       </select></td>}
-                      <td><input className="form-input" inputMode="decimal" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} placeholder={p?.unit ?? ''} /></td>
+                      <td>
+                        <input className="form-input" inputMode="decimal" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} placeholder={byPack(p) ? `${p.pack_name}s` : p?.unit ?? ''} aria-label={byPack(p) ? `${p.pack_name}s` : 'Quantity'} />
+                        {byPack(p) && <div className="small muted" style={{ marginTop: 4 }}>{p.pack_name}s{Number(l.qty) > 0 ? ` = ${num(Number(l.qty) * p.pack_units)} ${p.unit} (${weightOf(p, Number(l.qty) * p.pack_units)})` : ` · ${packText(p)}`}</div>}
+                      </td>
                       <td><MoneyInput value={l.total} onChange={(v) => setLine(i, { total: v })} /></td>
-                      <td className="num small">{Number(l.qty) > 0 && l.total ? money(Math.round(toCents(l.total) / Number(l.qty))) : '—'}</td>
+                      <td className="num small">{Number(l.qty) > 0 && l.total ? (byPack(p)
+                        ? <>{money(Math.round(toCents(l.total) / Number(l.qty)))} / {p.pack_name}<div className="muted">{money(Math.round(toCents(l.total) / (Number(l.qty) * p.pack_units)))} / {p.unit}</div></>
+                        : money(Math.round(toCents(l.total) / Number(l.qty)))) : '—'}</td>
                       <td>{lines.length > 1 && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setLines(lines.filter((_, j) => j !== i))}><Trash2 size={14} /></button>}</td>
                     </tr>
                   );

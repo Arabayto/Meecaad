@@ -1008,6 +1008,59 @@ try {
     await owner.post('/closing', { business: 'store', date: today, counted: Object.fromEntries(pre.lines.map((l) => [l.method_id, l.expected])), explanation: 'Recount after clean-up' });
   });
 
+  await step('sold by weight: any product, bought by the bag, sold in small units with quick quantities', async () => {
+    const todayClosing = (await owner.get('/closing?business=store')).find((c) => c.entry_date === today && !c.reopened_at);
+    if (todayClosing) await owner.post(`/closing/${todayClosing.id}/reopen`, { reason: 'Weight products' });
+    const pnl0 = (await owner.get(`/reports/summary?business=store&from=${today}&to=${today}`)).profit.store;
+    // Rice: 1 nus-rodol = 250 g; a 25 kg bag = 100 nus-rodol at $33 → $0.33 each. 2 bags in stock.
+    const weight = { unit: 'nus-rodol', grams: 250, packName: 'bag', packKg: 25, quick: [1, 2, 3, 4] };
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'W rice', kind: 'item', salePrice: 40, weight: { ...weight, grams: 0 } })).status, 400, 'weight needed');
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'W rice', kind: 'item', salePrice: 40, weight: { ...weight, quick: [1, -2] } })).status, 400, 'quick quantities positive');
+    const rice = (await owner.post('/products', { business: 'store', name: 'W rice', kind: 'item', salePrice: 40, weight, openingPacks: 2, packCost: 3300 })).id;
+    let r = (await owner.get('/products?business=store')).find((p) => p.id === rice);
+    assert.deepEqual([r.unit, r.unit_grams, r.pack_name, r.pack_units, r.quick_qty, r.stock_qty, r.avg_cost, r.stock_value], ['nus-rodol', 250, 'bag', 100, '1,2,3,4', 200, 33, 6600]);
+    // The same settings for any other product: sugar by the kilo in 50 kg sacks, dates in 500 g units.
+    const sugar = (await owner.post('/products', { business: 'store', name: 'W sugar', kind: 'item', salePrice: 120, weight: { unit: 'kg', grams: 1000, packName: 'sack', packKg: 50, quick: '1 2 5' }, openingPacks: 1, packCost: 5000 })).id;
+    const s1 = (await owner.get('/products?business=store')).find((p) => p.id === sugar);
+    assert.deepEqual([s1.pack_units, s1.stock_qty, s1.avg_cost, s1.quick_qty], [50, 50, 100, '1,2,5']);
+    // Sell 3 nus-rodol (750 g) of rice and 2.5 kg of sugar: price, cost and stock follow the units.
+    const sale = await owner.post('/sales', { business: 'store', items: [{ product: rice, qty: 3 }, { product: sugar, qty: 2.5 }], payments: [{ method: 'cash', amount: 3 * 40 + 300 }] });
+    const sd = await owner.get(`/sales/${sale.id}`);
+    assert.deepEqual([sd.total, sd.cost_total], [420, 3 * 33 + 250]);
+    assert.deepEqual(sd.items.map((i) => [i.name, i.qty, i.unit, i.unit_grams, i.line_total]), [['W rice', 3, 'nus-rodol', 250, 120], ['W sugar', 2.5, 'kg', 1000, 300]]);
+    r = (await owner.get('/products?business=store')).find((p) => p.id === rice);
+    assert.equal(r.stock_qty, 197, '200 − 3 nus-rodol');
+    const rec = (await owner.get('/sales/records?business=store')).rows.find((x) => x.id === sale.id);
+    assert.ok(rec.items.every((i) => i.unit_grams > 0), 'sales list knows the weight');
+    // Buy 3 bags for $105 ($35 a bag): +300 nus-rodol, average cost (197 × 33 + 10500) / 497.
+    const pu = await owner.post('/purchases', { business: 'store', items: [{ product: rice, packs: 3, total: 10500 }], paid: 10500, method: 'cash' });
+    r = (await owner.get('/products?business=store')).find((p) => p.id === rice);
+    assert.equal(r.stock_qty, 497);
+    assert.ok(Math.abs(r.avg_cost - (197 * 33 + 10500) / 497) < 1e-6, 'weighted average cost per nus-rodol');
+    const pl = (await owner.get(`/purchases?business=store&from=${today}&to=${today}`)).find((x) => x.id === pu.id);
+    assert.equal(pl.items_text, '3 bag W rice (300 nus-rodol)');
+    assert.equal((await owner.call('POST', '/purchases', { business: 'store', items: [{ product: rice, packs: 0, total: 100 }], paid: 100, method: 'cash' })).status, 400, 'packs must be positive');
+    const plain = (await owner.post('/products', { business: 'store', name: 'W plain', kind: 'item', salePrice: 100 })).id;
+    assert.equal((await owner.call('POST', '/purchases', { business: 'store', items: [{ product: plain, packs: 2, total: 100 }], paid: 100, method: 'cash' })).status, 400, 'no pack size set');
+    // Returns: 1 nus-rodol back into stock at its cost.
+    const ri = sd.items.find((i) => i.product_id === rice);
+    await owner.post(`/sales/${sale.id}/return`, { items: [{ saleItem: ri.id, qty: 1 }], refundMethod: 'cash', restock: true, reason: 'too much' });
+    assert.equal((await owner.get('/products?business=store')).find((p) => p.id === rice).stock_qty, 498);
+    // Settings can change (or be removed) without touching stock or anything already sold.
+    await owner.ok('PATCH', `/products/${rice}`, { weight: { unit: 'nus-rodol', grams: 250, packName: 'sack', packUnits: 200, quick: [1, 2, 4, 8] } });
+    r = (await owner.get('/products?business=store')).find((p) => p.id === rice);
+    assert.deepEqual([r.pack_name, r.pack_units, r.quick_qty, r.stock_qty], ['sack', 200, '1,2,4,8', 498]);
+    await owner.ok('PATCH', `/products/${plain}`, { weight: null });
+    const pnl1 = (await owner.get(`/reports/summary?business=store&from=${today}&to=${today}`)).profit.store;
+    assert.equal(pnl1.revenue - pnl0.revenue, 420 - 40, 'sales after the return');
+    for (const id of [rice, sugar, plain]) {
+      const p = (await owner.get('/products?business=store')).find((x) => x.id === id);
+      await owner.post(`/products/${id}/delete`, p.stock_qty > 0 ? { stock: 'loss', reason: 'test clean-up' } : {});
+    }
+    const pre = await owner.get(`/closing/preview?business=store&date=${today}`);
+    await owner.post('/closing', { business: 'store', date: today, counted: Object.fromEntries(pre.lines.map((l) => [l.method_id, l.expected])), explanation: 'Recount after weight products' });
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.

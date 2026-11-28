@@ -211,3 +211,21 @@ button.ph-stat.on { box-shadow: 0 0 0 2px var(--ph-primary); }
 .ph .ph-table th { text-transform: none; letter-spacing: normal; font-size: 14px; font-weight: 600; color: #212529; }
 .ph .ph-table td { font-size: 14px; color: #212529; }
 .ph .ph-total-row th, .ph .ph-slsh-row th { font-size: 15px; }
+/* quick quantities for products sold by weight (New Sale) */
+.ph-quick { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.ph-quick button { border: 1px solid #0d6efd; background: #fff; color: #0d6efd; border-radius: 6px; padding: 4px 8px; font: inherit; font-size: 13px; line-height: 1.2; cursor: pointer; text-align: center; }
+.ph-quick button small { display: block; font-size: 11px; opacity: .8; }
+.ph-quick button.on, .ph-quick button:hover { background: #0d6efd; color: #fff; }
+.ph-quick .ph-qty { width: 72px; }
+.ph-weight { display: block; font-size: 12px; color: #0f766e; font-weight: 600; margin-top: 2px; }
+/* the New Sale cart on a phone: each line stacked (product, quantity buttons, price), nothing off-screen */
+@media (max-width: 640px) {
+  .ph-cart-table thead, .ph-cart-table .ph-cart-unit { display: none; }
+  .ph-cart-table, .ph-cart-table tbody, .ph-cart-table tr, .ph-cart-table td { display: block; width: 100%; }
+  .ph-cart-table tbody tr { position: relative; border-bottom: 1px solid #dee2e6; padding: 8px 0; }
+  .ph-cart-table td { border: 0; padding: 4px 10px; }
+  .ph-cart-table td.ph-cart-remove { position: absolute; top: 6px; right: 4px; width: auto; }
+  .ph-cart-table tr.ph-total-row, .ph-cart-table tr.ph-slsh-row { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 0; }
+  .ph-cart-table tr.ph-total-row th:first-child, .ph-cart-table tr.ph-slsh-row th:first-child { flex: 1 1 auto; white-space: normal; }
+  .ph-cart-table tr.ph-total-row th, .ph-cart-table tr.ph-slsh-row th { display: block; width: auto; padding: 10px; text-align: left !important; }
+}

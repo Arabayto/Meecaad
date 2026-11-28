@@ -10,6 +10,7 @@ import { SaleReceipt } from '../components/Receipt';
 import { ReasonModal, useLoad, useSubmit } from '../components/ui';
 import { ReturnModal } from './SalesPage';
 import '../styles/pharma.css';
+import { fmtWeight, isWeighted, qtyText, quickQty, weightOf } from '../components/weight';
 
 const TZ = 'Africa/Mogadishu';
 const when = (iso: string) => new Date(iso).toLocaleString('en-US', { timeZone: TZ, month: '2-digit', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -117,7 +118,7 @@ export function StoreSalesPage() {
                         <td><strong>#{r.number}</strong></td>
                         <td>{r.customer_name ?? 'Walk-in Customer'}{r.customer_phone && <><br /><small className="ph-muted">{r.customer_phone}</small></>}</td>
                         <td><div className="ph-items">{r.items.map((it: any) => (
-                          <div key={it.id} className="item"><strong>{it.name}</strong><span className="x"> × {num(it.qty)}</span>
+                          <div key={it.id} className="item"><strong>{it.name}</strong><span className="x"> × {isWeighted(it) ? qtyText(it, it.qty) : num(it.qty)}</span>
                             {it.returned_qty > 0 && <small className="t-danger"> ({num(it.returned_qty)} returned)</small>}</div>
                         ))}</div></td>
                         <td><div className="ph-seller"><strong>{r.created_by_name}</strong><br /><small>{ROLE[r.created_by_role] ?? 'Staff'}</small></div></td>
@@ -188,7 +189,7 @@ function SaleRows({ r, shade, open, children }: { r: any; shade: boolean; open: 
                 <thead><tr><th>Product</th><th>Quantity</th><th>Unit Price</th><th>Total</th></tr></thead>
                 <tbody>
                   {r.items.map((it: any) => (
-                    <tr key={it.id}><td>{it.name}</td><td>{num(it.qty)}{it.returned_qty > 0 && <small className="t-danger"> ({num(it.returned_qty)} returned)</small>}</td><td>{money(it.unit_price)}</td><td>{money(it.line_total)}</td></tr>
+                    <tr key={it.id}><td>{it.name}</td><td>{isWeighted(it) ? qtyText(it, it.qty) : num(it.qty)}{it.returned_qty > 0 && <small className="t-danger"> ({num(it.returned_qty)} returned)</small>}</td><td>{money(it.unit_price)}</td><td>{money(it.line_total)}</td></tr>
                   ))}
                   {r.discount > 0 && <tr><td colSpan={3} style={{ textAlign: 'right' }}>Discount</td><td>−{money(r.discount)}</td></tr>}
                 </tbody>
@@ -298,11 +299,13 @@ function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved
 
   // Keyboard: Ctrl+Enter or F9 completes; Ctrl+Delete removes the last item.
   const completeRef = useRef(complete); completeRef.current = complete;
+  const cartRef = useRef(cart); cartRef.current = cart;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey && e.key === 'Enter') || e.key === 'F9') { e.preventDefault(); completeRef.current(); }
       if (e.ctrlKey && e.key === 'Delete') { e.preventDefault(); setCart((c) => c.slice(0, -1)); }
-      if (e.key === 'Escape' && document.activeElement !== quickRef.current) onClose();
+      // Esc closes the window only while nothing is in the sale (a sale being made is never lost by a key).
+      if (e.key === 'Escape' && document.activeElement !== quickRef.current && !cartRef.current.length) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -355,7 +358,7 @@ function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved
                 <div className="ph-suggest ph-suggest--inline">
                   {matches.map((p: any, i: number) => (
                     <button key={p.id} type="button" className={i === hi ? 'on' : ''} onMouseEnter={() => setHi(i)} onClick={() => add(p)}>
-                      <strong>{p.name}</strong> - {num(qty)} {p.unit} @ {money(p.sale_price)} = {money(Math.round(qty * p.sale_price))}
+                      <strong>{p.name}</strong> - {qtyText(p, qty)} @ {money(p.sale_price)} = {money(Math.round(qty * p.sale_price))}
                       {p.track_stock ? <span className={p.stock_qty <= 0 ? 'out' : 'ph-muted'} style={{ fontSize: 13 }}> · {p.stock_qty <= 0 ? 'out of stock' : `${num(p.stock_qty)} in stock`}</span> : null}
                     </button>
                   ))}
@@ -371,21 +374,39 @@ function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved
               <div className="ph-card__head"><h6>Sale Items</h6><span className="ph-badge ph-badge--primary">{cart.length} item{cart.length !== 1 ? 's' : ''}</span></div>
               <div className="ph-card__body">
                 <div className="ph-table-wrap">
-                  <table className="ph-table">
+                  <table className="ph-table ph-cart-table">
                     <thead><tr><th>Product</th><th>Unit Type</th><th>Quantity</th><th>Unit Price</th><th>Subtotal</th><th></th></tr></thead>
                     <tbody>
                       {cart.map((l, idx) => (
                         <tr key={l.product.id}>
-                          <td>{l.product.name}{l.product.track_stock ? <div className="small ph-muted">{num(l.product.stock_qty)} in stock</div> : null}</td>
-                          <td><span className="ph-badge ph-badge--unit">{l.product.unit}</span></td>
-                          <td><input className="ph-qty" inputMode="decimal" value={l.qty || ''} aria-label={`${l.product.name} quantity`}
-                            onChange={(e) => { const v = Number(e.target.value.replace(/[^0-9.]/g, '')) || 0; setCart((c) => c.map((x, j) => (j === idx ? { ...x, qty: v } : x))); }} /></td>
-                          <td>{money(l.product.sale_price)}</td>
-                          <td><strong>{money(Math.round(l.qty * l.product.sale_price))}</strong></td>
-                          <td><button type="button" className="ph-remove" onClick={() => setCart((c) => c.filter((_, j) => j !== idx))} title="Remove" aria-label={`Remove ${l.product.name}`}>✕</button></td>
+                          <td>{l.product.name}{l.product.track_stock ? <div className="small ph-muted">{isWeighted(l.product) ? qtyText(l.product, l.product.stock_qty) : num(l.product.stock_qty)} in stock</div> : null}</td>
+                          <td className="ph-cart-unit"><span className="ph-badge ph-badge--unit">{isWeighted(l.product) ? qtyText(l.product, 1).replace(/^1 /, '') : l.product.unit}</span></td>
+                          <td>
+                            {isWeighted(l.product) ? (
+                              // Sold by weight: 1× 2× 3× 4× (the product's quick buttons) or any amount typed.
+                              <div className="ph-quick">
+                                {quickQty(l.product).map((q) => (
+                                  <button key={q} type="button" className={l.qty === q ? 'on' : ''} onClick={() => { setCart((c) => c.map((x, j) => (j === idx ? { ...x, qty: q } : x))); quickRef.current?.focus(); }}
+                                    aria-label={`${l.product.name}: ${qtyText(l.product, q)}`}>{q}×<small>{weightOf(l.product, q)}</small></button>
+                                ))}
+                                <input className="ph-qty" inputMode="decimal" value={l.qty || ''} aria-label={`${l.product.name} quantity`} title="Other amount"
+                                  onChange={(e) => { const v = Number(e.target.value.replace(/[^0-9.]/g, '')) || 0; setCart((c) => c.map((x, j) => (j === idx ? { ...x, qty: v } : x))); }} />
+                              </div>
+                            ) : (
+                              <input className="ph-qty" inputMode="decimal" value={l.qty || ''} aria-label={`${l.product.name} quantity`}
+                                onChange={(e) => { const v = Number(e.target.value.replace(/[^0-9.]/g, '')) || 0; setCart((c) => c.map((x, j) => (j === idx ? { ...x, qty: v } : x))); }} />
+                            )}
+                          </td>
+                          <td>{money(l.product.sale_price)}{isWeighted(l.product) && <small className="ph-muted" style={{ display: 'block' }}>per {l.product.unit}</small>}</td>
+                          <td><strong>{money(Math.round(l.qty * l.product.sale_price))}</strong>{isWeighted(l.product) && l.qty > 0 && <span className="ph-weight">{weightOf(l.product, l.qty)}</span>}</td>
+                          <td className="ph-cart-remove"><button type="button" className="ph-remove" onClick={() => setCart((c) => c.filter((_, j) => j !== idx))} title="Remove" aria-label={`Remove ${l.product.name}`}>✕</button></td>
                         </tr>
                       ))}
                       <tr className="ph-total-row"><th colSpan={4} style={{ textAlign: 'right' }}>Total:</th><th colSpan={2}>{money(total)}</th></tr>
+                      {cart.some((l) => isWeighted(l.product)) && (
+                        <tr className="ph-slsh-row"><th colSpan={4} style={{ textAlign: 'right' }}>Total weight (items sold by weight):</th>
+                          <th colSpan={2}>{fmtWeight(cart.reduce((g, l) => g + (isWeighted(l.product) ? l.qty * l.product.unit_grams : 0), 0))}</th></tr>
+                      )}
                       {slsh !== null && <tr className="ph-slsh-row"><th colSpan={4} style={{ textAlign: 'right' }}>SLSH Equivalent:</th><th colSpan={2}>{slsh.toLocaleString('en-US')} SLSH</th></tr>}
                     </tbody>
                   </table>

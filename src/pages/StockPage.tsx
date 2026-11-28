@@ -9,6 +9,7 @@ import { Tabs } from '../components/Tabs';
 import { ErrorBox, Field, Money, MoneyInput, PageHeader, fmtTime, useLoad, useSubmit } from '../components/ui';
 import { ItemPicture } from './RestaurantPage';
 import { ProductBulkUpload } from '../components/ProductBulkUpload';
+import { fmtWeight, isWeighted, packText, pricePerKg, quickQty, stockText } from '../components/weight';
 
 /** Crop a photo to a square and shrink it to 320 px in the browser (WebP, or JPEG where WebP is not supported). */
 function shrinkPicture(file: File): Promise<string> {
@@ -27,6 +28,7 @@ function shrinkPicture(file: File): Promise<string> {
   });
 }
 
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const KIND_LABEL: Record<string, string> = { menu: 'Menu item', ingredient: 'Ingredient / kitchen stock', item: 'Product', fuel: 'Fuel type' };
 /** Each catalog page shows one kind of item of one business. */
 export type CatalogView = 'menu' | 'products' | 'fuels';
@@ -145,12 +147,13 @@ export function StockPage({ view }: { view: CatalogView }) {
                     const isLow = p.track_stock && p.kind !== 'fuel' && (p.stock_qty <= 0 || p.stock_qty <= p.reorder_level);
                     return (
                       <tr key={p.id} style={{ opacity: p.active ? 1 : 0.5 }}>
-                        <td><strong>{p.name}</strong>{!p.active && <span className="small muted"> (hidden)</span>}{p.category && <div className="small muted">{p.category}</div>}</td>
+                        <td><strong>{p.name}</strong>{!p.active && <span className="small muted"> (hidden)</span>}{p.category && <div className="small muted">{p.category}</div>}
+                          {isWeighted(p) && <div className="small muted">Sold by weight · 1 {p.unit} = {fmtWeight(p.unit_grams)}{packText(p) ? ` · ${packText(p)}` : ''}</div>}</td>
                         {view !== 'products' && <td className="small">{KIND_LABEL[p.kind]}</td>}
-                        <td className="num">{p.kind === 'ingredient' ? '—' : money(p.sale_price)}{p.kind === 'fuel' && ' /L'}</td>
-                        <td className="num">{p.track_stock ? <>{num(p.stock_qty)} {p.unit} {isLow && <StatusBadge label={p.stock_qty <= 0 ? 'Out' : 'Low'} tone={p.stock_qty <= 0 ? 'red' : 'yellow'} />}</>
+                        <td className="num">{p.kind === 'ingredient' ? '—' : money(p.sale_price)}{p.kind === 'fuel' && ' /L'}{isWeighted(p) && <div className="small muted">per {p.unit} · {money(pricePerKg(p, p.sale_price) ?? 0)}/kg</div>}</td>
+                        <td className="num">{p.track_stock ? <>{num(p.stock_qty)} {p.unit} {isLow && <StatusBadge label={p.stock_qty <= 0 ? 'Out' : 'Low'} tone={p.stock_qty <= 0 ? 'red' : 'yellow'} />}{isWeighted(p) && <div className="small muted">{stockText(p).split(' · ').slice(1).join(' · ')}</div>}</>
                           : <span className="muted">not tracked</span>}</td>
-                        <td className="num">{p.track_stock ? money(Math.round(p.avg_cost)) : '—'}</td>
+                        <td className="num">{p.track_stock ? <>{money(Math.round(p.avg_cost))}{isWeighted(p) && <div className="small muted">per {p.unit}</div>}</> : '—'}</td>
                         <td className="num">{p.track_stock ? <Money c={p.stock_value} /> : '—'}</td>
                         <td className="num">{p.kind === 'ingredient' || p.kind === 'fuel' ? '—' : num(p.sold_30d)}</td>
                         <td>
@@ -213,6 +216,18 @@ function ProductModal({ product, view, categories, onClose, onDone }: { product:
     reorderLevel: String(product.reorder_level ?? ''), openingQty: '', openingCost: '', priceReason: '', active: product.active ?? 1,
   });
   const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }));
+  // Sold by weight (any product): the selling unit, the supplier's pack and the till's quick buttons.
+  const [w, setW] = useState({
+    on: isWeighted(product), unit: isWeighted(product) ? product.unit : 'nus-rodol', grams: String(product.unit_grams ?? 250),
+    packName: product.pack_name ?? 'bag', packKg: product.pack_units && product.unit_grams ? String(Math.round(product.pack_units * product.unit_grams) / 1000) : '25',
+    quick: product.quick_qty ? String(product.quick_qty).split(',').join(', ') : '1, 2, 3, 4', packs: '', packCost: '',
+  });
+  const setWv = (k: string, v: unknown) => setW((x) => ({ ...x, [k]: v }));
+  const grams = Number(w.grams) || 0;
+  const packUnits = grams > 0 && Number(w.packKg) > 0 ? (Number(w.packKg) * 1000) / grams : 0;
+  const quickList = w.quick.split(/[\s,;]+/).map(Number).filter((n) => n > 0);
+  const wUnitCost = packUnits ? toCents(w.packCost) / packUnits : toCents(f.openingCost);
+  const wUnits = packUnits ? (Number(w.packs) || 0) * packUnits : Number(f.openingQty) || 0;
   const prices = useLoad(() => (isNew ? Promise.resolve([]) : get(`/products/${product.id}/prices`)), [product.id]);
   const { run, busy } = useSubmit();
   const priceChanged = !isNew && toCents(f.salePrice) !== product.sale_price;
@@ -223,6 +238,10 @@ function ProductModal({ product, view, categories, onClose, onDone }: { product:
       business, name: f.name, category: f.category, kind: f.kind, unit: f.unit, sku: f.sku, salePrice: toCents(f.salePrice),
       trackStock: f.kind !== 'menu', reorderLevel: Number(f.reorderLevel) || 0, active: Boolean(f.active),
       openingQty: Number(f.openingQty) || 0, openingCost: toCents(f.openingCost), priceReason: f.priceReason,
+      ...(view === 'products' ? {
+        weight: w.on ? { unit: w.unit.trim(), grams, packName: w.packName.trim(), packKg: Number(w.packKg) > 0 ? Number(w.packKg) : null, quick: quickList } : (isWeighted(product) ? null : undefined),
+        ...(isNew && w.on && packUnits ? { openingPacks: Number(w.packs) || 0, packCost: toCents(w.packCost) } : {}),
+      } : {}),
     };
     const r = await run(async (key) => {
       const saved = await (isNew ? post('/products', body, key) : patch(`/products/${product.id}`, body));
@@ -241,23 +260,63 @@ function ProductModal({ product, view, categories, onClose, onDone }: { product:
   return (
     <Modal open onClose={onClose} title={isNew ? v.add : `Edit ${product.name}`} width="md"
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy || !f.name.trim()} onClick={save}>Save</button></>}>
+        <button type="button" className="btn btn-primary" disabled={busy || !f.name.trim() || (w.on && (!w.unit.trim() || !(grams > 0) || !quickList.length))} onClick={save}>Save</button></>}>
       {simple ? (
       <div className="form-stack">
         <Field label="Product name"><input className="form-input" value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus placeholder="e.g. Rice 25kg" /></Field>
-        {isNew ? (
-          <div className="form-row">
-            <Field label="Cost price (what you paid, each)"><MoneyInput value={f.openingCost} onChange={(v) => set('openingCost', v)} /></Field>
-            <Field label="Selling price (each)"><MoneyInput value={f.salePrice} onChange={(v) => set('salePrice', v)} /></Field>
+        <label className="choice"><input type="checkbox" checked={w.on} onChange={(e) => setWv('on', e.target.checked)} />
+          <span><strong>Sold by weight</strong><span className="small muted"> — rice, sugar, flour, dates, lentils, xalwad… bought by the bag, sold in small units</span></span></label>
+        {w.on && (
+          <div className="weight-box form-stack">
+            <div className="form-row">
+              <Field label="Selling unit"><input className="form-input" value={w.unit} onChange={(e) => setWv('unit', e.target.value)} placeholder="nus-rodol" /></Field>
+              <Field label="Weight of one unit (grams)"><input className="form-input" inputMode="decimal" value={w.grams} onChange={(e) => setWv('grams', e.target.value.replace(/[^0-9.]/g, ''))} placeholder="250" /></Field>
+            </div>
+            <div className="weight-presets">
+              {[['nus-rodol', 250], ['rodol', 500], ['kg', 1000], ['100 g', 100]].map(([u, g]) => (
+                <button key={u} type="button" className={`btn btn-ghost btn-xs ${w.unit === u && grams === g ? 'on' : ''}`} onClick={() => setW((x) => ({ ...x, unit: String(u), grams: String(g) }))}>{u} = {fmtWeight(Number(g))}</button>
+              ))}
+            </div>
+            <div className="form-row">
+              <Field label="Supplier pack"><input className="form-input" value={w.packName} onChange={(e) => setWv('packName', e.target.value)} placeholder="bag" /></Field>
+              <Field label="Pack size (kg)"><input className="form-input" inputMode="decimal" value={w.packKg} onChange={(e) => setWv('packKg', e.target.value.replace(/[^0-9.]/g, ''))} placeholder="25" /></Field>
+            </div>
+            {packUnits > 0 && <div className="mc-note">1 {w.packName || 'pack'} ({num(Number(w.packKg))} kg) = <strong>{num(packUnits)} {w.unit || 'units'}</strong> of {fmtWeight(grams)}</div>}
+            <Field label="Quick buttons at the till (how many units)"><input className="form-input" value={w.quick} onChange={(e) => setWv('quick', e.target.value)} placeholder="1, 2, 3, 4" /></Field>
+            {grams > 0 && quickList.length > 0 && <div className="weight-presets">{quickList.map((q) => <span key={q} className="weight-chip">{num(q)}× = {fmtWeight(q * grams)}</span>)}</div>}
           </div>
-        ) : (
-          <Field label="Selling price (each)"><MoneyInput value={f.salePrice} onChange={(v) => set('salePrice', v)} /></Field>
         )}
-        {isNew && <Field label="Quantity in stock now"><input className="form-input" inputMode="decimal" value={f.openingQty} onChange={(e) => set('openingQty', e.target.value)} placeholder="0" /></Field>}
-        {isNew && toCents(f.salePrice) > 0 && toCents(f.openingCost) > 0 && (
+        {isNew && w.on && packUnits > 0 ? (
+          <>
+            <div className="form-row">
+              <Field label={`Cost of one ${w.packName || 'pack'} (what you paid)`}><MoneyInput value={w.packCost} onChange={(v) => setWv('packCost', v)} /></Field>
+              <Field label={`Selling price per ${w.unit || 'unit'}`}><MoneyInput value={f.salePrice} onChange={(v) => set('salePrice', v)} /></Field>
+            </div>
+            <Field label={`${cap(w.packName || 'pack')}s in stock now`}><input className="form-input" inputMode="decimal" value={w.packs} onChange={(e) => setWv('packs', e.target.value.replace(/[^0-9.]/g, ''))} placeholder="0" /></Field>
+          </>
+        ) : isNew ? (
+          <>
+            <div className="form-row">
+              <Field label={w.on ? `Cost price per ${w.unit || 'unit'}` : 'Cost price (what you paid, each)'}><MoneyInput value={f.openingCost} onChange={(v) => set('openingCost', v)} /></Field>
+              <Field label={w.on ? `Selling price per ${w.unit || 'unit'}` : 'Selling price (each)'}><MoneyInput value={f.salePrice} onChange={(v) => set('salePrice', v)} /></Field>
+            </div>
+            <Field label={w.on ? `${cap(w.unit || 'unit')}s in stock now` : 'Quantity in stock now'}><input className="form-input" inputMode="decimal" value={f.openingQty} onChange={(e) => set('openingQty', e.target.value)} placeholder="0" /></Field>
+          </>
+        ) : (
+          <Field label={w.on ? `Selling price per ${w.unit || 'unit'}` : 'Selling price (each)'}><MoneyInput value={f.salePrice} onChange={(v) => set('salePrice', v)} /></Field>
+        )}
+        {isNew && w.on && grams > 0 && (wUnitCost > 0 || toCents(f.salePrice) > 0) && (
+          <div className={toCents(f.salePrice) && toCents(f.salePrice) < wUnitCost ? 'mc-warn' : 'mc-note'}>
+            {wUnitCost > 0 && <>Cost per {w.unit}: <strong>{money(Math.round(wUnitCost))}</strong>{packUnits ? <> ({money(toCents(w.packCost))} ÷ {num(packUnits)})</> : null}. </>}
+            {toCents(f.salePrice) > 0 && <>Selling {money(toCents(f.salePrice))} per {w.unit} = {money(Math.round((toCents(f.salePrice) * 1000) / grams))} per kg. </>}
+            {wUnitCost > 0 && toCents(f.salePrice) > 0 && <>Profit {money(Math.round(toCents(f.salePrice) - wUnitCost))} per {w.unit}{toCents(f.salePrice) < wUnitCost ? ' — selling below cost' : ''}. </>}
+            {wUnits > 0 && <>In stock: {num(wUnits)} {w.unit} ({fmtWeight(wUnits * grams)}).</>}
+          </div>
+        )}
+        {isNew && !w.on && toCents(f.salePrice) > 0 && toCents(f.openingCost) > 0 && (
           <div className={toCents(f.salePrice) < toCents(f.openingCost) ? 'mc-warn' : 'mc-note'}>Profit per item {money(toCents(f.salePrice) - toCents(f.openingCost))}{toCents(f.salePrice) < toCents(f.openingCost) ? ' — selling below cost' : ''}</div>
         )}
-        {!isNew && <p className="small muted" style={{ margin: 0 }}>Cost {money(Math.round(product.avg_cost ?? 0))} each (average of what was paid) · {num(product.stock_qty ?? 0)} in stock. Stock changes through Purchases, sales and Waste / count.</p>}
+        {!isNew && <p className="small muted" style={{ margin: 0 }}>Cost {money(Math.round(product.avg_cost ?? 0))} per {product.unit} (average of what was paid) · {stockText(product)} in stock. Stock changes through Purchases, sales and Waste / count.</p>}
         {priceChanged && <Field label="Why is the price changing? (optional)"><input className="form-input" value={f.priceReason} onChange={(e) => set('priceReason', e.target.value)} /></Field>}
         {!isNew && <label className="row"><input type="checkbox" checked={Boolean(f.active)} onChange={(e) => set('active', e.target.checked ? 1 : 0)} /> Active (uncheck to hide from selling)</label>}
       </div>

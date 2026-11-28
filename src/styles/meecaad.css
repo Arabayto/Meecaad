@@ -312,3 +312,9 @@
 .xisaab-day .form-input { width: auto; }
 .xisaab-head { flex-wrap: wrap; gap: 8px; }
 @media (max-width: 640px) { .xisaab-day { flex: 1 1 100%; } .xisaab-day .form-input { flex: 1; } .xisaab-head .btn { width: 100%; } }
+
+/* Products sold by weight */
+.weight-box { border: 1px dashed var(--border); border-radius: var(--radius-md); padding: 12px; background: var(--bg); }
+.weight-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.weight-presets .btn.on { background: var(--primary-lighter); color: var(--primary-dark); border-color: var(--primary); }
+.weight-chip { display: inline-flex; padding: 3px 10px; border-radius: 999px; background: var(--bg-card); border: 1px solid var(--border); font-size: 12px; font-weight: 600; }

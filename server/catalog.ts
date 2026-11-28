@@ -8,6 +8,32 @@ import {
 // The restaurant sells menu items only (no ingredient stock).
 const KINDS: Record<string, string[]> = { restaurant: ['menu'], store: ['item'], fuel: ['fuel'] };
 
+// ── Sold by weight (any product: rice, sugar, flour, dates, lentils, xalwad, …) ──
+export interface WeightConfig { unit: string; unit_grams: number; pack_name: string | null; pack_units: number | null; quick_qty: string }
+/**
+ * { unit: 'nus-rodol', grams: 250, packName: 'bag', packKg: 25 (or packUnits: 100), quick: [1, 2, 3, 4] }
+ * → the product columns. undefined = leave as it is, null = not sold by weight.
+ */
+export function weightConfig(w: any): WeightConfig | null | undefined {
+  if (w === undefined) return undefined;
+  if (w === null || w === false) return null;
+  const unit = str(w.unit, 'Selling unit (e.g. nus-rodol)', { required: true, max: 20 })!;
+  const grams = Number(w.grams);
+  if (!(grams >= 1 && grams <= 100_000)) throw bad('Weight of one selling unit: between 1 g and 100 kg');
+  let packUnits: number | null = null;
+  if (w.packUnits !== undefined && w.packUnits !== null && w.packUnits !== '') packUnits = Number(w.packUnits);
+  else if (w.packKg !== undefined && w.packKg !== null && w.packKg !== '') packUnits = (Number(w.packKg) * 1000) / grams;
+  if (packUnits !== null) {
+    if (!(packUnits > 0 && packUnits <= 1_000_000)) throw bad('Pack size: how many selling units are in one pack');
+    packUnits = Math.round(packUnits * 1e6) / 1e6;
+  }
+  const packName = packUnits ? (str(w.packName, 'Pack name', { max: 20 }) ?? 'bag') : null;
+  const raw = Array.isArray(w.quick) ? w.quick : String(w.quick ?? '1,2,3,4').split(/[\s,;]+/).filter(Boolean);
+  const quick = raw.map(Number);
+  if (!quick.length || quick.length > 8 || quick.some((q: number) => !(q > 0 && q <= 1000))) throw bad('Quick quantities: up to 8 numbers, e.g. 1, 2, 3, 4');
+  return { unit, unit_grams: grams, pack_name: packName, pack_units: packUnits, quick_qty: quick.map((q: number) => String(Math.round(q * 1000) / 1000)).join(',') };
+}
+
 // ── Products ────────────────────────────────────────────────────
 export async function listProducts(ctx: Ctx) {
   const scope = bizScope(ctx, ctx.url.searchParams.get('business'));
@@ -33,26 +59,35 @@ export async function createProduct(ctx: Ctx) {
   if (!KINDS[business].includes(kind)) throw bad('This product type does not belong to this business');
   const id = newId();
   const track = kind === 'menu' ? 0 : 1;   // restaurant menu items are not stock-counted
-  const openingQty = kind === 'fuel' || !track ? 0 : qty(b.openingQty ?? 0, 'Opening quantity', { min: 0 });
+  const w = kind === 'item' ? weightConfig(b.weight) : undefined;
+  // Sold by weight: stock in may be given in packs (2 bags) and cost per pack ($33 a bag) — turned into
+  // selling units (200 nus-rodol) and cost per unit ($0.33).
+  const byPack = Boolean(w?.pack_units) && (b.openingPacks !== undefined || b.packCost !== undefined);
+  const openingQty = kind === 'fuel' || !track ? 0 : byPack
+    ? Math.round(qty(b.openingPacks ?? 0, 'Packs in stock', { min: 0 }) * w!.pack_units! * 1000) / 1000
+    : qty(b.openingQty ?? 0, 'Opening quantity', { min: 0 });
   // The cost price is kept even with nothing in stock yet (purchases then average from it).
-  const openingCost = kind === 'fuel' || !track ? 0 : Number(cents(b.openingCost ?? 0, 'Cost price'));
+  const openingCost = kind === 'fuel' || !track ? 0 : byPack
+    ? Number(cents(b.packCost ?? 0, 'Cost of one pack')) / w!.pack_units!
+    : Number(cents(b.openingCost ?? 0, 'Cost price'));
   const name = str(b.name, 'Name', { required: true, max: 120 })!;
   await assertNameFree(ctx, business, name);
   const date = entryDate(b.date);
   const tx = new Tx(ctx.db, ctx.user);
   await freeDeletedNames(ctx, tx, business, [name]);
-  tx.run(`INSERT INTO products (id, business_id, name, category, kind, unit, sku, sale_price, avg_cost, track_stock, reorder_level, created_at, created_by)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, business, name, str(b.category, 'Category', { max: 60 }) ?? '', kind, str(b.unit, 'Unit', { max: 20 }) ?? (kind === 'fuel' ? 'L' : 'pcs'),
+  tx.run(`INSERT INTO products (id, business_id, name, category, kind, unit, sku, sale_price, avg_cost, track_stock, reorder_level, unit_grams, pack_name, pack_units, quick_qty, created_at, created_by)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, business, name, str(b.category, 'Category', { max: 60 }) ?? '', kind, w ? w.unit : str(b.unit, 'Unit', { max: 20 }) ?? (kind === 'fuel' ? 'L' : 'pcs'),
     str(b.sku, 'Barcode/SKU', { max: 60 }), kind === 'ingredient' ? 0 : cents(b.salePrice, 'Selling price', { required: false }),
-    openingCost, track, track ? qty(b.reorderLevel ?? 0, 'Low-stock level', { min: 0 }) : 0, nowIso(), ctx.user.id);
+    openingCost, track, track ? qty(b.reorderLevel ?? 0, 'Low-stock level', { min: 0 }) : 0,
+    w?.unit_grams ?? null, w?.pack_name ?? null, w?.pack_units ?? null, w?.quick_qty ?? null, nowIso(), ctx.user.id);
   if (openingQty > 0) {
     const value = Math.round(openingQty * openingCost);
     tx.stock({ business, product: id, date, type: 'opening', qty: openingQty, unitCost: openingCost, value, refType: 'product', refId: id, reason: 'Opening stock' });
     tx.journal({ business, date, type: 'opening_stock', refType: 'product', refId: id, memo: `Opening stock: ${name}`, amount: value },
       [{ account: 'inventory', amount: value }, { account: 'owner', amount: -value }]);
   }
-  tx.audit('create', 'product', id, business, { name, kind, openingQty });
+  tx.audit('create', 'product', id, business, { name, kind, openingQty, weight: w ?? undefined });
   return tx.commit(idemKey(ctx), { id });
 }
 
@@ -234,6 +269,10 @@ export async function updateProduct(ctx: Ctx) {
     str(b.unit ?? p.unit, 'Unit', { max: 20 }) ?? p.unit, str(b.sku ?? p.sku, 'Barcode/SKU', { max: 60 }), price,
     b.reorderLevel === undefined ? p.reorder_level : qty(b.reorderLevel, 'Low-stock level', { min: 0 }),
     b.active === undefined ? p.active : bool(b.active) ? 1 : 0, p.id);
+  // Sold-by-weight settings: stock stays in selling units, so changing them changes no figure already saved.
+  const w = p.kind === 'item' ? weightConfig(b.weight) : undefined;
+  if (w === null) tx.run('UPDATE products SET unit_grams = NULL, pack_name = NULL, pack_units = NULL, quick_qty = NULL WHERE id = ?', p.id);
+  else if (w) tx.run('UPDATE products SET unit = ?, unit_grams = ?, pack_name = ?, pack_units = ?, quick_qty = ? WHERE id = ?', w.unit, w.unit_grams, w.pack_name, w.pack_units, w.quick_qty, p.id);
   if (price !== p.sale_price) {
     tx.run('INSERT INTO price_changes (id, product_id, old_price, new_price, reason, changed_by, changed_at) VALUES (?,?,?,?,?,?,?)',
       newId(), p.id, p.sale_price, price, str(b.priceReason, 'Reason', { max: 200 }), ctx.user.id, nowIso());

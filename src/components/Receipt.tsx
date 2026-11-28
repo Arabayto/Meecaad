@@ -1,5 +1,6 @@
 import { money, num } from '../api';
 import { fmtTime } from './ui';
+import { isWeighted, qtyText } from './weight';
 
 /** Printable sale receipt. */
 export function SaleReceipt({ sale }: { sale: any }) {
@@ -15,7 +16,7 @@ export function SaleReceipt({ sale }: { sale: any }) {
         <tbody>
           {sale.items.map((i: any) => (
             <tr key={i.id}>
-              <td>{i.name}<div className="muted">{num(i.qty)} × {money(i.unit_price)}{i.returned_qty > 0 ? ` · returned ${num(i.returned_qty)}` : ''}</div></td>
+              <td>{i.name}<div className="muted">{isWeighted(i) ? qtyText(i, i.qty) : num(i.qty)} × {money(i.unit_price)}{i.returned_qty > 0 ? ` · returned ${num(i.returned_qty)}` : ''}</div></td>
               <td className="num">{money(i.line_total)}</td>
             </tr>
           ))}
