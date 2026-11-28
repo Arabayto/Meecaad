@@ -272,7 +272,25 @@ export async function updateProduct(ctx: Ctx) {
   // Sold-by-weight settings: stock stays in selling units, so changing them changes no figure already saved.
   const w = p.kind === 'item' ? weightConfig(b.weight) : undefined;
   if (w === null) tx.run('UPDATE products SET unit_grams = NULL, pack_name = NULL, pack_units = NULL, quick_qty = NULL WHERE id = ?', p.id);
-  else if (w) tx.run('UPDATE products SET unit = ?, unit_grams = ?, pack_name = ?, pack_units = ?, quick_qty = ? WHERE id = ?', w.unit, w.unit_grams, w.pack_name, w.pack_units, w.quick_qty, p.id);
+  else if (w) {
+    // Switching a product with stock to "sold by weight": say what that stock is counted in. Stock kept in
+    // packs (49 bags) becomes selling units (4,900 nus-rodol) at a cost per unit divided the same way —
+    // the same goods and the same value, recorded in the stock history (no money moves).
+    const newlyWeighted = !(p.unit_grams > 0);
+    if (newlyWeighted && p.track_stock && p.stock_qty !== 0) {
+      const stockIs = String(b.stockIs ?? '');
+      if (stockIs !== 'packs' && stockIs !== 'units') throw bad(`${p.name} has ${round3(p.stock_qty)} ${p.unit} in stock. Say whether that is ${w.pack_name ?? 'packs'} or ${w.unit}.`);
+      if (stockIs === 'packs') {
+        if (!w.pack_units) throw bad('Give the pack size to turn the stock into selling units');
+        const factor = w.pack_units;
+        const delta = round3(p.stock_qty * factor - p.stock_qty);
+        tx.run('UPDATE products SET avg_cost = avg_cost / ? WHERE id = ?', factor, p.id);
+        tx.stock({ business: p.business_id, product: p.id, date: today(), type: 'adjustment', qty: delta, unitCost: p.avg_cost / factor, value: 0, refType: 'product', refId: p.id,
+          reason: `Now sold by weight: ${round3(p.stock_qty)} ${w.pack_name} = ${round3(p.stock_qty * factor)} ${w.unit} (same goods, same value)` });
+      }
+    }
+    tx.run('UPDATE products SET unit = ?, unit_grams = ?, pack_name = ?, pack_units = ?, quick_qty = ? WHERE id = ?', w.unit, w.unit_grams, w.pack_name, w.pack_units, w.quick_qty, p.id);
+  }
   if (price !== p.sale_price) {
     tx.run('INSERT INTO price_changes (id, product_id, old_price, new_price, reason, changed_by, changed_at) VALUES (?,?,?,?,?,?,?)',
       newId(), p.id, p.sale_price, price, str(b.priceReason, 'Reason', { max: 200 }), ctx.user.id, nowIso());

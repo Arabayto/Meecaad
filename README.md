@@ -71,7 +71,10 @@ Rice, sugar, flour, dates, lentils, xalwad — any store product can be marked *
 - **Stock, prices and cost are kept in the selling unit**, so sales, returns, stock counts, cost of goods, profit and the books work exactly as for any product. Selling price is per unit (the per-kg price is shown).
 - **Buying:** a new product takes *bags in stock* and *cost of one bag* ($33 a 25 kg bag → $0.33 per nus-rodol); Purchases take the number of bags and their cost — stock goes up by bags × units per bag and the average cost per unit is kept; the purchase reads “3 bag Rice (300 nus-rodol)”.
 - **Selling (New Sale):** the line shows 1× 250 g · 2× 500 g · 3× 750 g · 4× 1 kg (the product's quick buttons) and a box for any other amount (e.g. 1.5); the subtotal, the weight, the total weight of the sale, the receipt (“3 nus-rodol (750 g) × $0.40”) and the sales records follow; stock goes down by the units sold.
-- Settings can be changed or removed later; nothing already saved changes.
+- **From a sale:** a product not yet sold by weight shows *Sell by weight…* under its name in New Sale (for those who keep the products); it opens the product's settings on top of the sale and the quick buttons appear in the same sale when saved.
+- **Switching a product that has stock:** the form asks what that stock is — packs (43 bags → 4,300 nus-rodol, cost per bag ÷ 100 per unit, the same value; recorded in Stock history, no money moves) or already selling units (nothing changes) — and reminds that the selling price is now per unit.
+- Settings can be changed or removed later; nothing already sold changes.
+- The store Sales page and its New Sale window use the system's own colours (Meecaad green), in the pharmacy's layout.
 
 ## Profit tracking and Xisaab Xidh (every business on its own)
 

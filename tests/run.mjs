@@ -1051,6 +1051,21 @@ try {
     r = (await owner.get('/products?business=store')).find((p) => p.id === rice);
     assert.deepEqual([r.pack_name, r.pack_units, r.quick_qty, r.stock_qty], ['sack', 200, '1,2,4,8', 498]);
     await owner.ok('PATCH', `/products/${plain}`, { weight: null });
+    // An existing product with stock switched to "sold by weight": its 4 bags become 400 nus-rodol, same value.
+    const bags = (await owner.post('/products', { business: 'store', name: 'W bags', kind: 'item', salePrice: 4000, openingQty: 4, openingCost: 3300 })).id;
+    const sw = { unit: 'nus-rodol', grams: 250, packName: 'bag', packKg: 25 };
+    assert.equal((await owner.call('PATCH', `/products/${bags}`, { weight: sw })).status, 400, 'must say what the stock is');
+    const v0 = (await owner.get('/products?business=store')).find((p) => p.id === bags).stock_value;
+    await owner.ok('PATCH', `/products/${bags}`, { weight: sw, stockIs: 'packs', salePrice: 40 });
+    const bg = (await owner.get('/products?business=store')).find((p) => p.id === bags);
+    assert.deepEqual([bg.stock_qty, bg.avg_cost, bg.stock_value, bg.unit, bg.sale_price], [400, 33, v0, 'nus-rodol', 40], '4 bags → 400 nus-rodol at $0.33, same value');
+    const mv = (await owner.get('/stock/movements?business=store')).find((m) => m.product_id === bags && m.type === 'adjustment');
+    assert.ok(mv && mv.qty === 396 && mv.value === 0 && /same goods/.test(mv.reason), 'recorded in the stock history, no money');
+    const asIs = (await owner.post('/products', { business: 'store', name: 'W units', kind: 'item', salePrice: 40, openingQty: 300, openingCost: 33 })).id;
+    await owner.ok('PATCH', `/products/${asIs}`, { weight: sw, stockIs: 'units' });
+    const au = (await owner.get('/products?business=store')).find((p) => p.id === asIs);
+    assert.deepEqual([au.stock_qty, au.avg_cost], [300, 33], 'already in units: nothing changes');
+    for (const id of [bags, asIs]) await owner.post(`/products/${id}/delete`, { stock: 'loss', reason: 'test clean-up' });
     const pnl1 = (await owner.get(`/reports/summary?business=store&from=${today}&to=${today}`)).profit.store;
     assert.equal(pnl1.revenue - pnl0.revenue, 420 - 40, 'sales after the return');
     for (const id of [rice, sugar, plain]) {

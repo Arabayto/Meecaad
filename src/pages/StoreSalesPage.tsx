@@ -9,6 +9,7 @@ import { Modal } from '../components/Modal';
 import { SaleReceipt } from '../components/Receipt';
 import { ReasonModal, useLoad, useSubmit } from '../components/ui';
 import { ReturnModal } from './SalesPage';
+import { ProductModal } from './StockPage';
 import '../styles/pharma.css';
 import { fmtWeight, isWeighted, qtyText, quickQty, weightOf } from '../components/weight';
 
@@ -46,7 +47,7 @@ export function StoreSalesPage() {
   const openFull = async (id: string) => get(`/sales/${id}`);
 
   return (
-    <div className="module-page ph">
+    <div className="module-page ph ph-sales">
       <div className="ph-topbar">
         {can('sell') && <button type="button" className="ph-btn ph-btn--new" onClick={() => setNewSale(true)}><Plus size={18} /> New Sale</button>}
       </div>
@@ -247,6 +248,8 @@ function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved
   const [method, setMethod] = useState(activeMethods[0]?.id ?? 'cash');
   const [debt, setDebt] = useState(false);
   const quickRef = useRef<HTMLInputElement>(null);
+  const [setup, setSetup] = useState<any>(null);   // a product opened from the sale to set "sold by weight"
+  const { can } = useAuth();
   const { run, busy } = useSubmit();
   const { run: runCust, busy: addingCust } = useSubmit();
 
@@ -314,7 +317,7 @@ function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved
 
   return (
     <div className="ph-modal-backdrop" role="dialog" aria-modal="true" aria-label="New Sale" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="ph-modal ph">
+      <div className="ph-modal ph ph-sales">
         <div className="ph-modal__head">
           <h5><Plus /> New Sale</h5>
           <button type="button" className="ph-close" onClick={onClose} aria-label="Close"><X size={22} /></button>
@@ -379,7 +382,8 @@ function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved
                     <tbody>
                       {cart.map((l, idx) => (
                         <tr key={l.product.id}>
-                          <td>{l.product.name}{l.product.track_stock ? <div className="small ph-muted">{isWeighted(l.product) ? qtyText(l.product, l.product.stock_qty) : num(l.product.stock_qty)} in stock</div> : null}</td>
+                          <td>{l.product.name}{l.product.track_stock ? <div className="small ph-muted">{isWeighted(l.product) ? qtyText(l.product, l.product.stock_qty) : num(l.product.stock_qty)} in stock</div> : null}
+                            {!isWeighted(l.product) && can('catalog') && <button type="button" className="ph-weight-link" onClick={() => setSetup(l.product)}>Sell by weight…</button>}</td>
                           <td className="ph-cart-unit"><span className="ph-badge ph-badge--unit">{isWeighted(l.product) ? qtyText(l.product, 1).replace(/^1 /, '') : l.product.unit}</span></td>
                           <td>
                             {isWeighted(l.product) ? (
@@ -437,6 +441,15 @@ function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved
           <label className="ph-check"><input type="checkbox" checked={debt} onChange={(e) => setDebt(e.target.checked)} /><AlertCircle /> Customer did not pay (Mark as DEBT)</label>
           {needCustomer && <div className="ph-alert ph-alert--warning">Choose the customer who owes it in <strong>Customer</strong> above (or add a new one).</div>}
         </div>
+        {setup && (
+          <ProductModal product={setup} view="products" categories={[]} onClose={() => setSetup(null)} onDone={async () => {
+            // The product's new settings apply to this sale at once (quick buttons, price per unit).
+            const fresh = await get('/products', { business });
+            products.setData(fresh);
+            setCart((c) => c.map((l) => ({ ...l, product: fresh.find((p: any) => p.id === l.product.id) ?? l.product })));
+            setSetup(null); quickRef.current?.focus();
+          }} />
+        )}
         <div className="ph-modal__foot">
           <div className="ph-hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> or <kbd>F9</kbd> to complete sale</div>
           <button type="button" className="ph-btn ph-btn--secondary" onClick={onClose}>Cancel</button>

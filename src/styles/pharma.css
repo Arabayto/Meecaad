@@ -229,3 +229,47 @@ button.ph-stat.on { box-shadow: 0 0 0 2px var(--ph-primary); }
   .ph-cart-table tr.ph-total-row th:first-child, .ph-cart-table tr.ph-slsh-row th:first-child { flex: 1 1 auto; white-space: normal; }
   .ph-cart-table tr.ph-total-row th, .ph-cart-table tr.ph-slsh-row th { display: block; width: auto; padding: 10px; text-align: left !important; }
 }
+
+/* ── Store Sales in Meecaad's own colours (same layout as the pharmacy, the system's green theme) ── */
+.ph-sales { --ph-blue: var(--primary); --ph-primary: var(--primary); --ph-border: var(--border); --ph-muted: var(--text-muted); --ph-ink: var(--text); --ph-head: var(--primary-lighter); color: var(--text); }
+.ph-sales .ph-btn--new, .ph-sales .ph-btn--primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.ph-sales .ph-btn--new:hover:not(:disabled), .ph-sales .ph-btn--primary:hover:not(:disabled) { background: var(--primary-dark); border-color: var(--primary-dark); }
+.ph-sales .ph-btn--success { background: var(--primary-dark); border-color: var(--primary-dark); }
+.ph-sales .ph-btn--secondary { background: var(--bg-card); color: var(--text); border-color: var(--border); }
+.ph-sales .ph-btn--secondary:hover:not(:disabled) { background: var(--bg); }
+.ph-sales .ph-btn--outline-secondary { border-color: var(--border); color: var(--text-muted); }
+.ph-sales .ph-btn--outline-secondary:hover { background: var(--primary-light); color: var(--primary-darker); }
+.ph-sales .ph-stat, .ph-sales .ph-card { border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
+.ph-sales .ph-stat--blue .ph-stat__icon { background: var(--primary-light); color: var(--primary); }
+.ph-sales .ph-stat--indigo .ph-stat__icon { background: #fff8cc; color: var(--accent-dark); }
+.ph-sales .ph-stat--green .ph-stat__icon { background: var(--primary-light); color: var(--primary-dark); }
+.ph-sales .ph-stat--purple .ph-stat__icon { background: var(--bg); color: var(--text-muted); }
+.ph-sales .ph-card__head { background: var(--primary-lighter); border-bottom-color: var(--border); }
+.ph-sales .ph-badge--primary { background: var(--primary); }
+.ph-sales .ph-badge--method, .ph-sales .ph-badge--unit { background: var(--primary-light); color: var(--primary-darker); border: 1px solid #c8e6c9; }
+.ph-sales .ph-icon-btn--primary { color: var(--text-muted); } .ph-sales .ph-icon-btn--primary:hover:not(:disabled) { background: var(--bg); color: var(--text); }
+.ph-sales .ph-icon-btn--info { color: var(--primary); } .ph-sales .ph-icon-btn--info:hover:not(:disabled), .ph-sales .ph-icon-btn--info.on { background: var(--primary); color: #fff; }
+.ph-sales .ph-icon-btn--warning { color: var(--accent-dark); } .ph-sales .ph-icon-btn--warning:hover:not(:disabled) { background: var(--accent); color: var(--text); }
+.ph-sales .ph-seller strong { color: var(--primary-dark); }
+.ph-sales .ph-table-wrap { border-color: var(--border); }
+.ph-sales .ph-table th { background: var(--bg); border-bottom-color: var(--border); }
+.ph-sales .ph-table td { border-bottom-color: var(--border-light); }
+.ph-sales .ph-row--shade > td { box-shadow: inset 0 0 0 9999px rgba(11,143,8,.035); }
+.ph-sales .ph-detail__box { background: var(--primary-lighter); border: 1px solid var(--border); }
+.ph-sales .ph-input, .ph-sales .ph-select, .ph-sales .ph-qty { border-color: var(--border); }
+.ph-sales .ph-input:focus, .ph-sales .ph-select:focus, .ph-sales .ph-qty:focus { border-color: var(--primary); box-shadow: 0 0 0 .2rem rgba(11,143,8,.18); outline: none; }
+.ph-sales .ph-group-text { background: var(--bg); border-color: var(--border); }
+.ph-sales kbd { background: var(--primary-darker); }
+.ph-sales .ph-total-row td, .ph-sales .ph-total-row th { background: var(--primary-light) !important; color: var(--primary-darker); }
+.ph-sales .ph-slsh-row td, .ph-sales .ph-slsh-row th { background: #fffbe0 !important; }
+.ph-sales .ph-suggest { border-color: var(--border); }
+.ph-sales .ph-suggest button.on { background: var(--primary-light); color: var(--primary-darker); }
+.ph-sales .ph-quick button { border-color: var(--primary); color: var(--primary-dark); }
+.ph-sales .ph-quick button.on, .ph-sales .ph-quick button:hover { background: var(--primary); color: #fff; }
+.ph-sales .ph-weight { color: var(--primary-dark); }
+.ph-sales .ph-pages button { color: var(--primary-dark); border-color: var(--border); }
+.ph-sales .ph-pages button.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.ph-sales .ph-check input { accent-color: var(--primary); }
+.ph-sales.ph-modal { border-radius: var(--radius-lg); }
+.ph-sales .ph-modal__head, .ph-sales .ph-modal__foot, .ph-sales.ph-modal .ph-modal__head, .ph-sales.ph-modal .ph-modal__foot { border-color: var(--border); }
+.ph-weight-link { border: 0; background: none; padding: 0; margin-top: 3px; font: inherit; font-size: 12px; color: var(--primary-dark); text-decoration: underline; cursor: pointer; display: block; }

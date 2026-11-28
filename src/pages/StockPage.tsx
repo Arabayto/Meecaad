@@ -205,7 +205,7 @@ export function StockPage({ view }: { view: CatalogView }) {
   );
 }
 
-function ProductModal({ product, view, categories, onClose, onDone }: { product: any; view: CatalogView; categories: string[]; onClose: () => void; onDone: () => void }) {
+export function ProductModal({ product, view, categories, onClose, onDone }: { product: any; view: CatalogView; categories: string[]; onClose: () => void; onDone: () => void }) {
   const { business } = useAuth();
   const { addToast } = useToast();
   const v = VIEW[view];
@@ -220,7 +220,7 @@ function ProductModal({ product, view, categories, onClose, onDone }: { product:
   const [w, setW] = useState({
     on: isWeighted(product), unit: isWeighted(product) ? product.unit : 'nus-rodol', grams: String(product.unit_grams ?? 250),
     packName: product.pack_name ?? 'bag', packKg: product.pack_units && product.unit_grams ? String(Math.round(product.pack_units * product.unit_grams) / 1000) : '25',
-    quick: product.quick_qty ? String(product.quick_qty).split(',').join(', ') : '1, 2, 3, 4', packs: '', packCost: '',
+    quick: product.quick_qty ? String(product.quick_qty).split(',').join(', ') : '1, 2, 3, 4', packs: '', packCost: '', stockIs: '',
   });
   const setWv = (k: string, v: unknown) => setW((x) => ({ ...x, [k]: v }));
   const grams = Number(w.grams) || 0;
@@ -228,6 +228,8 @@ function ProductModal({ product, view, categories, onClose, onDone }: { product:
   const quickList = w.quick.split(/[\s,;]+/).map(Number).filter((n) => n > 0);
   const wUnitCost = packUnits ? toCents(w.packCost) / packUnits : toCents(f.openingCost);
   const wUnits = packUnits ? (Number(w.packs) || 0) * packUnits : Number(f.openingQty) || 0;
+  // An existing product with stock being switched to "sold by weight": what is that stock counted in?
+  const switching = !isNew && w.on && !isWeighted(product) && Boolean(product.track_stock) && Number(product.stock_qty) !== 0;
   const prices = useLoad(() => (isNew ? Promise.resolve([]) : get(`/products/${product.id}/prices`)), [product.id]);
   const { run, busy } = useSubmit();
   const priceChanged = !isNew && toCents(f.salePrice) !== product.sale_price;
@@ -241,6 +243,7 @@ function ProductModal({ product, view, categories, onClose, onDone }: { product:
       ...(view === 'products' ? {
         weight: w.on ? { unit: w.unit.trim(), grams, packName: w.packName.trim(), packKg: Number(w.packKg) > 0 ? Number(w.packKg) : null, quick: quickList } : (isWeighted(product) ? null : undefined),
         ...(isNew && w.on && packUnits ? { openingPacks: Number(w.packs) || 0, packCost: toCents(w.packCost) } : {}),
+        ...(switching ? { stockIs: w.stockIs } : {}),
       } : {}),
     };
     const r = await run(async (key) => {
@@ -260,7 +263,7 @@ function ProductModal({ product, view, categories, onClose, onDone }: { product:
   return (
     <Modal open onClose={onClose} title={isNew ? v.add : `Edit ${product.name}`} width="md"
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy || !f.name.trim() || (w.on && (!w.unit.trim() || !(grams > 0) || !quickList.length))} onClick={save}>Save</button></>}>
+        <button type="button" className="btn btn-primary" disabled={busy || !f.name.trim() || (w.on && (!w.unit.trim() || !(grams > 0) || !quickList.length)) || (switching && !w.stockIs)} onClick={save}>Save</button></>}>
       {simple ? (
       <div className="form-stack">
         <Field label="Product name"><input className="form-input" value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus placeholder="e.g. Rice 25kg" /></Field>
@@ -284,6 +287,18 @@ function ProductModal({ product, view, categories, onClose, onDone }: { product:
             {packUnits > 0 && <div className="mc-note">1 {w.packName || 'pack'} ({num(Number(w.packKg))} kg) = <strong>{num(packUnits)} {w.unit || 'units'}</strong> of {fmtWeight(grams)}</div>}
             <Field label="Quick buttons at the till (how many units)"><input className="form-input" value={w.quick} onChange={(e) => setWv('quick', e.target.value)} placeholder="1, 2, 3, 4" /></Field>
             {grams > 0 && quickList.length > 0 && <div className="weight-presets">{quickList.map((q) => <span key={q} className="weight-chip">{num(q)}× = {fmtWeight(q * grams)}</span>)}</div>}
+          </div>
+        )}
+        {switching && (
+          <div className="form-stack">
+            <div className="mc-warn">{product.name} has <strong>{num(product.stock_qty)} {product.unit}</strong> in stock. What are they?</div>
+            {packUnits > 0 && (
+              <label className="choice"><input type="radio" name="stockIs" checked={w.stockIs === 'packs'} onChange={() => setWv('stockIs', 'packs')} />
+                <span><strong>{num(product.stock_qty)} {w.packName || 'pack'}s</strong><span className="small muted"> — becomes {num(Number(product.stock_qty) * packUnits)} {w.unit} ({fmtWeight(Number(product.stock_qty) * packUnits * grams)}); cost {money(Math.round(product.avg_cost))} per {w.packName || 'pack'} becomes {money(Math.round(product.avg_cost / packUnits))} per {w.unit}. Same value.</span></span></label>
+            )}
+            <label className="choice"><input type="radio" name="stockIs" checked={w.stockIs === 'units'} onChange={() => setWv('stockIs', 'units')} />
+              <span><strong>{num(product.stock_qty)} {w.unit || 'units'}</strong><span className="small muted"> — already counted in {w.unit || 'selling units'}; nothing changes.</span></span></label>
+            <div className="mc-note">The selling price below is now <strong>per {w.unit || 'unit'}</strong>{toCents(f.salePrice) ? ` (it was ${money(product.sale_price)} per ${product.unit})` : ''} — change it if needed.</div>
           </div>
         )}
         {isNew && w.on && packUnits > 0 ? (
