@@ -7,8 +7,8 @@ import { StatusBadge } from '../components/StatusBadge';
 import { Modal } from '../components/Modal';
 import { DateRange, ErrorBox, Field, Money, MoneyInput, PageHeader, PartySelect, ReasonModal, addDays, fmtTime, useFilters, useLoad, useSubmit } from '../components/ui';
 
-interface Line { product: string; tank: string; qty: string; total: string }
-const blank = (): Line => ({ product: '', tank: '', qty: '', total: '' });
+interface Line { product: string; tank: string; qty: string; total: string; expiry: string }
+const blank = (): Line => ({ product: '', tank: '', qty: '', total: '', expiry: '' });
 
 export function PurchasesPage() {
   const { business, businessName, businesses, today, can } = useAuth();
@@ -102,7 +102,8 @@ function PurchaseForm({ isFuel, onDone }: { isFuel: boolean; onDone: () => void 
       // Products sold by weight are bought by the pack: the server turns bags into selling units.
       items: lines.map((l) => {
         const p = stocked.find((x: any) => x.id === l.product);
-        return byPack(p) ? { product: l.product, packs: Number(l.qty), total: toCents(l.total) } : { product: l.product, tank: l.tank || undefined, qty: Number(l.qty), total: toCents(l.total) };
+        const expiry = l.expiry || undefined;
+        return byPack(p) ? { product: l.product, packs: Number(l.qty), total: toCents(l.total), expiry } : { product: l.product, tank: l.tank || undefined, qty: Number(l.qty), total: toCents(l.total), expiry };
       }),
     }, key), isFuel ? 'Delivery saved' : 'Purchase saved');
     if (r) onDone();
@@ -117,7 +118,7 @@ function PurchaseForm({ isFuel, onDone }: { isFuel: boolean; onDone: () => void 
           </div>
           <div className="table-wrap lines-table">
             <table>
-              <thead><tr><th>Item</th>{isFuel && <th>Into tank</th>}<th>Quantity</th><th>Total cost</th><th className="num">Cost each</th><th></th></tr></thead>
+              <thead><tr><th>Item</th>{isFuel && <th>Into tank</th>}<th>Quantity</th><th>Total cost</th><th className="num">Cost each</th>{!isFuel && <th>Expiry (optional)</th>}<th></th></tr></thead>
               <tbody>
                 {lines.map((l, i) => {
                   const p = stocked.find((x: any) => x.id === l.product);
@@ -139,6 +140,8 @@ function PurchaseForm({ isFuel, onDone }: { isFuel: boolean; onDone: () => void 
                       <td className="num small">{Number(l.qty) > 0 && l.total ? (byPack(p)
                         ? <>{money(Math.round(toCents(l.total) / Number(l.qty)))} / {p.pack_name}<div className="muted">{money(Math.round(toCents(l.total) / (Number(l.qty) * p.pack_units)))} / {p.unit}</div></>
                         : money(Math.round(toCents(l.total) / Number(l.qty)))) : '—'}</td>
+                      {!isFuel && <td><input type="date" className="form-input" value={l.expiry} onChange={(e) => setLine(i, { expiry: e.target.value })} aria-label="Expiry date" />
+                        {p?.expiry_date && <div className="small muted" style={{ marginTop: 4 }}>now {p.expiry_date}</div>}</td>}
                       <td>{lines.length > 1 && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setLines(lines.filter((_, j) => j !== i))}><Trash2 size={14} /></button>}</td>
                     </tr>
                   );

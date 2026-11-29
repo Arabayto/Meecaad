@@ -12,6 +12,7 @@ import { ReturnModal } from './SalesPage';
 import { ProductModal } from './StockPage';
 import '../styles/pharma.css';
 import { fmtWeight, isWeighted, qtyText, quickQty, weightOf } from '../components/weight';
+import { expiryState, expiryText } from '../components/expiry';
 
 const TZ = 'Africa/Mogadishu';
 const when = (iso: string) => new Date(iso).toLocaleString('en-US', { timeZone: TZ, month: '2-digit', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -373,6 +374,7 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
                     <button key={p.id} type="button" className={i === hi ? 'on' : ''} onMouseEnter={() => setHi(i)} onClick={() => add(p)}>
                       <strong>{p.name}</strong> - {qtyText(p, qty)} @ {money(p.sale_price)} = {money(Math.round(qty * p.sale_price))}
                       {p.track_stock ? <span className={p.stock_qty <= 0 ? 'out' : 'ph-muted'} style={{ fontSize: 13 }}> · {p.stock_qty <= 0 ? 'out of stock' : `${num(p.stock_qty)} in stock`}</span> : null}
+                      {['expired', 'soon'].includes(expiryState(p.expiry_date, today) ?? '') && <span className="out" style={{ fontSize: 13 }}> · {expiryText(p.expiry_date, today)}</span>}
                     </button>
                   ))}
                 </div>
@@ -393,6 +395,7 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
                       {cart.map((l, idx) => (
                         <tr key={l.product.id}>
                           <td>{l.product.name}{l.product.track_stock ? <div className="small ph-muted">{isWeighted(l.product) ? qtyText(l.product, l.product.stock_qty) : num(l.product.stock_qty)} in stock</div> : null}
+                            {['expired', 'soon'].includes(expiryState(l.product.expiry_date, today) ?? '') && <span className={`ph-badge ${expiryState(l.product.expiry_date, today) === 'expired' ? 'ph-badge--danger' : 'ph-badge--warning'}`} style={{ marginTop: 4 }}>{expiryText(l.product.expiry_date, today)}</span>}
                             {!isWeighted(l.product) && can('catalog') && <button type="button" className="ph-weight-link" onClick={() => setSetup(l.product)}>Sell by weight…</button>}</td>
                           <td className="ph-cart-unit"><span className="ph-badge ph-badge--unit">{isWeighted(l.product) ? qtyText(l.product, 1).replace(/^1 /, '') : l.product.unit}</span></td>
                           <td>
@@ -427,6 +430,8 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
                 </div>
                 <div className="ph-hint" style={{ justifyContent: 'center' }}><kbd>Ctrl</kbd>+<kbd>Delete</kbd> to remove last item</div>
                 {short && <div className="ph-alert ph-alert--danger" style={{ marginTop: 10 }}>Only {num(short.product.stock_qty)} {short.product.unit} of {short.product.name} in stock.</div>}
+                {cart.some((l) => expiryState(l.product.expiry_date, today) === 'expired') && <div className="ph-alert ph-alert--warning" style={{ marginTop: 10 }}>
+                  Expired: {cart.filter((l) => expiryState(l.product.expiry_date, today) === 'expired').map((l) => l.product.name).join(', ')} — check the date on the item before selling.</div>}
               </div>
             </div>
           )}

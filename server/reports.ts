@@ -134,6 +134,15 @@ async function buildAlerts(db: D1Database, scope: string[]) {
     alerts.push({ level: r.stock_qty <= 0 ? 'red' : 'yellow', business: r.business_id, title: r.stock_qty <= 0 ? `Out of stock: ${r.name}` : `Low stock: ${r.name}`,
       detail: `${r.stock_qty} ${r.unit} left (low level ${r.reorder_level})`, link: '/stock' });
   }
+  // Expired stock, and stock that expires within 30 days (only what is still on the shelf).
+  for (const r of await all<any>(db, `SELECT business_id, name, stock_qty, unit, expiry_date FROM products
+      WHERE business_id IN (${p}) AND active = 1 AND deleted_at IS NULL AND expiry_date IS NOT NULL AND expiry_date <= ? AND stock_qty > 0
+      ORDER BY expiry_date LIMIT 30`, ...scope, addDays(t, 30))) {
+    const days = Math.round((Date.parse(r.expiry_date) - Date.parse(t)) / 86_400_000);
+    alerts.push({ level: days < 0 ? 'red' : 'yellow', business: r.business_id,
+      title: days < 0 ? `Expired: ${r.name}` : days === 0 ? `Expires today: ${r.name}` : `Expires in ${days} day${days === 1 ? '' : 's'}: ${r.name}`,
+      detail: `${r.stock_qty} ${r.unit} on the shelf · expiry ${r.expiry_date}`, link: '/stock' });
+  }
   if (scope.includes('fuel')) {
     // Salesmen's shifts still open after their time (or since an earlier day).
     for (const x of await shiftAlerts(db, t)) alerts.push({ ...x, business: 'fuel', link: '/shifts' });

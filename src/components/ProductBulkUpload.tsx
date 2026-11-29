@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Modal } from './Modal';
 import { readXlsx } from './xlsx';
+import { parseExpiry } from './expiry';
 
 /**
  * Store products from an Excel (.xlsx) or CSV file, or from rows copied out of Excel / Google Sheets:
@@ -12,9 +13,9 @@ import { readXlsx } from './xlsx';
  * Every row is checked on screen first; only the good rows are saved, in parts of 10
  * (each part all-or-nothing and safe to retry).
  */
-interface Row { row: number; name: string; cost: string; price: string; qty: string; category: string; problem?: string }
+interface Row { row: number; name: string; cost: string; price: string; qty: string; category: string; expiry: string; problem?: string }
 
-const TEMPLATE = 'name,cost price,selling price,quantity,category\nRice 25kg,20.00,25.00,40,Rice & flour\nSugar 1kg,1.00,1.50,100,\nCooking oil 3L,7.00,9.00,12,Oil\n';
+const TEMPLATE = 'name,cost price,selling price,quantity,category,expiry date\nRice 25kg,20.00,25.00,40,Rice & flour,\nSugar 1kg,1.00,1.50,100,,\nMilk 1L,0.80,1.20,24,Dairy,2027-03-31\n';
 const CHUNK = 10;
 
 /** Split CSV / TSV text into rows of cells (quotes, "" escapes and new lines inside quotes handled). */
@@ -48,7 +49,7 @@ const numberText = (v: string) => {
 
 const HEADERS: [keyof Row, RegExp][] = [
   ['name', /^(name|product|item|magac)/i], ['cost', /(cost|buy|purchase)/i], ['price', /(sell|sale|price)/i],
-  ['qty', /(qty|quant|stock|count)/i], ['category', /(categ|group|type)/i],
+  ['qty', /(qty|quant|stock|count)/i], ['expiry', /(expir|exp\.? ?date|^exp$|best ?before|use ?by)/i], ['category', /(categ|group|type)/i],
 ];
 
 export function readRows(text: string, existing: string[]): Row[] {
@@ -57,7 +58,7 @@ export function readRows(text: string, existing: string[]): Row[] {
   // A first row with words like "name", "cost", "price" is the header: columns can be in any order.
   const head = table[0].map((c) => c.toLowerCase());
   const hasHeader = head.some((h) => /name|product|item|cost|price|qty|quant/.test(h)) && !head.some((h) => numberText(h));
-  const col: Record<string, number> = { name: 0, cost: 1, price: 2, qty: 3, category: 4 };
+  const col: Record<string, number> = { name: 0, cost: 1, price: 2, qty: 3, category: 4, expiry: 5 };
   if (hasHeader) {
     for (const k of Object.keys(col)) col[k] = -1;
     head.forEach((h, i) => {
@@ -68,7 +69,8 @@ export function readRows(text: string, existing: string[]): Row[] {
   const seen = new Set<string>();
   return table.slice(hasHeader ? 1 : 0).map((cells, i) => {
     const get = (k: string) => (col[k] >= 0 ? cells[col[k]] ?? '' : '');
-    const r: Row = { row: i + 1, name: get('name'), cost: get('cost'), price: get('price'), qty: get('qty'), category: get('category') };
+    const r: Row = { row: i + 1, name: get('name'), cost: get('cost'), price: get('price'), qty: get('qty'), category: get('category'), expiry: get('expiry') };
+    const expiry = parseExpiry(r.expiry);
     const cost = numberText(r.cost), price = numberText(r.price), qty = numberText(r.qty);
     const key = r.name.trim().toLowerCase();
     if (!r.name.trim()) r.problem = 'No name';
@@ -78,7 +80,8 @@ export function readRows(text: string, existing: string[]): Row[] {
     else if (cost === null) r.problem = `Cost price “${r.cost}” is not a number`;
     else if (price === null) r.problem = `Selling price “${r.price}” is not a number`;
     else if (qty === null) r.problem = `Quantity “${r.qty}” is not a number`;
-    if (!r.problem) { seen.add(key); r.cost = cost ?? ''; r.price = price ?? ''; r.qty = qty ?? ''; }
+    else if (expiry === undefined) r.problem = `Expiry “${r.expiry}” is not a date (use 2027-03-31 or 31/03/2027)`;
+    if (!r.problem) { seen.add(key); r.cost = cost ?? ''; r.price = price ?? ''; r.qty = qty ?? ''; r.expiry = expiry ?? ''; }
     return r;
   });
 }
@@ -140,7 +143,7 @@ export function ProductBulkUpload({ existing, onClose, onSaved }: { existing: st
         const key = `${uploadId}-${part[0].row}-${part[part.length - 1].row}-${part.length}`;
         await post('/products/bulk', {
           business, date: today,
-          rows: part.map((r) => ({ row: r.row, name: r.name.trim(), category: r.category.trim(), cost: toCents(r.cost || '0'), price: toCents(r.price || '0'), qty: Number(r.qty || 0) })),
+          rows: part.map((r) => ({ row: r.row, name: r.name.trim(), category: r.category.trim(), cost: toCents(r.cost || '0'), price: toCents(r.price || '0'), qty: Number(r.qty || 0), expiry: r.expiry || undefined })),
         }, key);
         part.forEach((r) => done.add(r.row));
         setSavedRows(new Set(done));
@@ -166,7 +169,7 @@ export function ProductBulkUpload({ existing, onClose, onSaved }: { existing: st
       </>}>
       <div className="form-stack">
         <div className="bulk-steps">
-          <div><strong>1.</strong> Columns: <strong>name, cost price, selling price, quantity</strong> (category optional). <button type="button" className="btn btn-ghost btn-xs" onClick={download}><Download size={13} /> Download template</button></div>
+          <div><strong>1.</strong> Columns: <strong>name, cost price, selling price, quantity</strong> (category and expiry date optional). <button type="button" className="btn btn-ghost btn-xs" onClick={download}><Download size={13} /> Download template</button></div>
           <div><strong>2.</strong> Choose the Excel (.xlsx) or CSV file — or copy the rows from Excel / Google Sheets and paste them below.</div>
         </div>
         <div className="row">
@@ -189,7 +192,7 @@ export function ProductBulkUpload({ existing, onClose, onSaved }: { existing: st
             {failed && <div className="mc-error">{failed}. Fix the row and press Add again — rows already saved are not sent twice.</div>}
             <div className="table-wrap bulk-preview">
               <table>
-                <thead><tr><th>#</th><th>Name</th><th className="num">Cost</th><th className="num">Selling</th><th className="num">Qty</th><th>Category</th><th></th></tr></thead>
+                <thead><tr><th>#</th><th>Name</th><th className="num">Cost</th><th className="num">Selling</th><th className="num">Qty</th><th>Category</th><th>Expiry</th><th></th></tr></thead>
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.row} className={savedRows.has(r.row) ? 'bulk-row--saved' : r.problem ? 'bulk-row--bad' : ''}>
@@ -199,6 +202,7 @@ export function ProductBulkUpload({ existing, onClose, onSaved }: { existing: st
                       <td className="num">{r.problem ? r.price : money(toCents(r.price || '0'))}</td>
                       <td className="num">{r.problem ? r.qty : num(Number(r.qty || 0))}</td>
                       <td className="small">{r.category}</td>
+                      <td className="small">{r.expiry}</td>
                       <td className="small">{savedRows.has(r.row) ? 'Saved' : r.problem ? <span className="pos-out">{r.problem}</span> : r.price && toCents(r.price) < toCents(r.cost || '0') ? <span className="muted">below cost</span> : 'OK'}</td>
                     </tr>
                   ))}

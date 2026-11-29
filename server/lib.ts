@@ -348,6 +348,15 @@ export class Tx {
   }
 }
 
+/** An optional expiry date: '' / null → null; otherwise a real calendar day YYYY-MM-DD. */
+export function expiryDate(v: unknown, label = 'Expiry date'): string | null {
+  if (v === undefined || v === null || v === '') return null;
+  const d = String(v).trim();
+  const ok = /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+  if (!ok) throw bad(`${label}: choose a valid date`);
+  return d;
+}
+
 export function idemKey(ctx: Ctx): string | null {
   const key = ctx.req.headers.get('Idempotency-Key');
   if (!key) return null;

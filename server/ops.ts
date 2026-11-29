@@ -3,7 +3,7 @@
 // balanced journal entry and its audit row are saved together or not at all.
 
 import {
-  HttpError, Tx, all, assertDayOpen, bad, bizScope, can, cents, entryDate, first, idemKey, newId, nowIso, paymentMethod, placeholders,
+  HttpError, Tx, all, assertDayOpen, bad, bizScope, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, paymentMethod, placeholders,
   partyIn, qty, requireBiz, round3, str, today, type Ctx, type Line,
 } from './lib';
 import { assertShiftCurrent } from './shifts';
@@ -241,9 +241,9 @@ export async function createPurchase(ctx: Ctx) {
     if (i.packs !== undefined && i.packs !== null && i.packs !== '') {
       if (!(p.pack_units > 0)) throw bad(`${p.name} has no pack size. Set it in Products & Stock (sold by weight), or enter the quantity.`);
       const packs = qty(i.packs, `Packs of ${p.name}`, { positive: true });
-      return { p, tank, packs, qty: Math.round(packs * p.pack_units * 1000) / 1000, total: cents(i.total, `Cost of ${p.name}`) };
+      return { p, tank, packs, qty: Math.round(packs * p.pack_units * 1000) / 1000, total: cents(i.total, `Cost of ${p.name}`), expiry: expiryDate(i.expiry, `Expiry of ${p.name}`) };
     }
-    return { p, tank, packs: null, qty: qty(i.qty, `Quantity of ${p.name}`, { positive: true }), total: cents(i.total, `Cost of ${p.name}`) };
+    return { p, tank, packs: null, qty: qty(i.qty, `Quantity of ${p.name}`, { positive: true }), total: cents(i.total, `Cost of ${p.name}`), expiry: expiryDate(i.expiry, `Expiry of ${p.name}`) };
   });
   const total = lines.reduce((s: number, l: any) => s + l.total, 0);
   const paid = cents(b.paid ?? 0, 'Amount paid');
@@ -258,7 +258,9 @@ export async function createPurchase(ctx: Ctx) {
           VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM purchases WHERE business_id = ?), ?,?,?,?,?,?,?,?,?)`,
     id, business, business, date, supplier?.id, str(b.invoiceRef, 'Invoice number', { max: 60 }), total, paid, method, str(b.note, 'Note', { max: 300 }), ctx.user.id, nowIso());
   for (const l of lines) {
-    tx.run('INSERT INTO purchase_items (id, purchase_id, product_id, tank_id, qty, line_total, pack_qty) VALUES (?,?,?,?,?,?,?)', newId(), id, l.p.id, l.tank?.id, l.qty, l.total, l.packs);
+    tx.run('INSERT INTO purchase_items (id, purchase_id, product_id, tank_id, qty, line_total, pack_qty, expiry_date) VALUES (?,?,?,?,?,?,?,?)', newId(), id, l.p.id, l.tank?.id, l.qty, l.total, l.packs, l.expiry);
+    // The product's expiry is that of the stock on hand: the nearest one, or the new delivery's when the shelf was empty.
+    if (l.expiry) tx.run(`UPDATE products SET expiry_date = CASE WHEN stock_qty <= 0 OR expiry_date IS NULL OR ? < expiry_date THEN ? ELSE expiry_date END WHERE id = ?`, l.expiry, l.expiry, l.p.id);
     tx.run(REPRICE, l.qty, l.total, l.qty, l.p.id);
     tx.stock({ business, product: l.p.id, tank: l.tank?.id, date, type: 'purchase', qty: l.qty, unitCost: l.total / l.qty, value: l.total, refType: 'purchase', refId: id });
   }

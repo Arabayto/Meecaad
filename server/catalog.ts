@@ -1,7 +1,7 @@
 // Products, stock adjustments, customers, suppliers, payment methods, fuel tanks and pumps.
 
 import {
-  HttpError, Tx, all, bad, bizScope, bool, can, cents, entryDate, first, idemKey, newId, nowIso, placeholders, qty, requireBiz, round3, str,
+  HttpError, Tx, all, bad, bizScope, bool, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, placeholders, qty, requireBiz, round3, str,
   assertDayOpen, today, BUSINESSES, type Ctx, type Perm,
 } from './lib';
 
@@ -81,6 +81,8 @@ export async function createProduct(ctx: Ctx) {
     str(b.sku, 'Barcode/SKU', { max: 60 }), kind === 'ingredient' ? 0 : cents(b.salePrice, 'Selling price', { required: false }),
     openingCost, track, track ? qty(b.reorderLevel ?? 0, 'Low-stock level', { min: 0 }) : 0,
     w?.unit_grams ?? null, w?.pack_name ?? null, w?.pack_units ?? null, w?.quick_qty ?? null, nowIso(), ctx.user.id);
+  const expiry = kind === 'item' ? expiryDate(b.expiryDate) : null;
+  if (expiry) tx.run('UPDATE products SET expiry_date = ? WHERE id = ?', expiry, id);
   if (openingQty > 0) {
     const value = Math.round(openingQty * openingCost);
     tx.stock({ business, product: id, date, type: 'opening', qty: openingQty, unitCost: openingCost, value, refType: 'product', refId: id, reason: 'Opening stock' });
@@ -128,7 +130,7 @@ export async function bulkCreateProducts(ctx: Ctx) {
   const date = entryDate(b.date);
   const existing = new Set((await all<any>(ctx.db, `SELECT LOWER(TRIM(name)) AS n FROM products WHERE business_id = ? AND deleted_at IS NULL`, business)).map((r) => r.n));
   const seen = new Set<string>();
-  const items: { id: string; name: string; category: string; cost: number; price: number; qty: number }[] = rows.map((r: any, i: number) => {
+  const items: { id: string; name: string; category: string; cost: number; price: number; qty: number; expiry: string | null }[] = rows.map((r: any, i: number) => {
     const at = `Row ${Number(r.row) || i + 1}`;
     const name = str(r.name, `${at}: name`, { required: true, max: 120 })!;
     const key = name.trim().toLowerCase();
@@ -138,7 +140,7 @@ export async function bulkCreateProducts(ctx: Ctx) {
     return {
       id: newId(), name, category: str(r.category, `${at}: category`, { max: 60 }) ?? '',
       cost: Number(cents(r.cost ?? 0, `${at}: cost price`)), price: cents(r.price ?? 0, `${at}: selling price`),
-      qty: qty(r.qty ?? 0, `${at}: quantity`, { min: 0 }),
+      qty: qty(r.qty ?? 0, `${at}: quantity`, { min: 0 }), expiry: expiryDate(r.expiry, `${at}: expiry date`),
     };
   });
   const tx = new Tx(ctx.db, ctx.user);
@@ -146,8 +148,8 @@ export async function bulkCreateProducts(ctx: Ctx) {
   const batch = newId();
   let total = 0;
   for (const it of items) {
-    tx.run(`INSERT INTO products (id, business_id, name, category, kind, unit, sku, sale_price, avg_cost, track_stock, reorder_level, created_at, created_by)
-            VALUES (?,?,?,?,'item','pcs',NULL,?,?,1,0,?,?)`, it.id, business, it.name, it.category, it.price, it.cost, nowIso(), ctx.user.id);
+    tx.run(`INSERT INTO products (id, business_id, name, category, kind, unit, sku, sale_price, avg_cost, track_stock, reorder_level, expiry_date, created_at, created_by)
+            VALUES (?,?,?,?,'item','pcs',NULL,?,?,1,0,?,?,?)`, it.id, business, it.name, it.category, it.price, it.cost, it.expiry, nowIso(), ctx.user.id);
     if (it.qty > 0) {
       const value = Math.round(it.qty * it.cost);
       total += value;
@@ -269,6 +271,7 @@ export async function updateProduct(ctx: Ctx) {
     str(b.unit ?? p.unit, 'Unit', { max: 20 }) ?? p.unit, str(b.sku ?? p.sku, 'Barcode/SKU', { max: 60 }), price,
     b.reorderLevel === undefined ? p.reorder_level : qty(b.reorderLevel, 'Low-stock level', { min: 0 }),
     b.active === undefined ? p.active : bool(b.active) ? 1 : 0, p.id);
+  if (b.expiryDate !== undefined && p.kind === 'item') tx.run('UPDATE products SET expiry_date = ? WHERE id = ?', expiryDate(b.expiryDate), p.id);
   // Sold-by-weight settings: stock stays in selling units, so changing them changes no figure already saved.
   const w = p.kind === 'item' ? weightConfig(b.weight) : undefined;
   if (w === null) tx.run('UPDATE products SET unit_grams = NULL, pack_name = NULL, pack_units = NULL, quick_qty = NULL WHERE id = ?', p.id);

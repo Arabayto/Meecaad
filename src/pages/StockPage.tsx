@@ -10,6 +10,7 @@ import { ErrorBox, Field, Money, MoneyInput, PageHeader, fmtTime, useLoad, useSu
 import { ItemPicture } from './RestaurantPage';
 import { ProductBulkUpload } from '../components/ProductBulkUpload';
 import { fmtWeight, isWeighted, packText, pricePerKg, quickQty, stockText } from '../components/weight';
+import { expiryState, expiryText } from '../components/expiry';
 
 /** Crop a photo to a square and shrink it to 320 px in the browser (WebP, or JPEG where WebP is not supported). */
 function shrinkPicture(file: File): Promise<string> {
@@ -43,7 +44,8 @@ const MOVE_LABEL: Record<string, string> = {
 };
 
 export function StockPage({ view }: { view: CatalogView }) {
-  const { business, can } = useAuth();
+  const { business, can, today } = useAuth();
+  const [expiringOnly, setExpiringOnly] = useState(false);
   const v = VIEW[view];
   const kind = v.kind;
   const menu = view === 'menu';   // the restaurant menu: no stock, just pictures and prices
@@ -86,7 +88,9 @@ export function StockPage({ view }: { view: CatalogView }) {
   const all = (products.data ?? []).filter((p: any) => p.kind === kind);
   // Category suggestions come only from this business's own items of this kind.
   const categories = [...new Set(all.map((p: any) => p.category).filter(Boolean))] as string[];
-  const rows = all.filter((p: any) => (!menu || showHidden || p.active || search) && (!search || `${p.name} ${p.category} ${p.sku ?? ''}`.toLowerCase().includes(search.toLowerCase())));
+  const rows = all.filter((p: any) => (!menu || showHidden || p.active || search) && (!search || `${p.name} ${p.category} ${p.sku ?? ''}`.toLowerCase().includes(search.toLowerCase()))
+    && (!expiringOnly || (p.stock_qty > 0 && ['expired', 'soon'].includes(expiryState(p.expiry_date, today) ?? ''))))
+    .sort((a: any, b: any) => (expiringOnly ? String(a.expiry_date).localeCompare(String(b.expiry_date)) : 0));
   // Menu summary (last 30 days): what sells and what does not.
   const live = all.filter((p: any) => p.active);
   const best = [...live].sort((a: any, b: any) => b.sold_30d - a.sold_30d)[0];
@@ -95,11 +99,14 @@ export function StockPage({ view }: { view: CatalogView }) {
   const revenue30 = live.reduce((s: number, p: any) => s + (p.revenue_30d ?? 0), 0);
   const value = rows.reduce((s: number, p: any) => s + (p.track_stock ? p.stock_value : 0), 0);
   const low = rows.filter((p: any) => p.active && p.track_stock && p.kind !== 'fuel' && (p.stock_qty <= 0 || p.stock_qty <= p.reorder_level)).length;
+  // Expiry (store): expired or expiring within 30 days, still on the shelf.
+  const expiring = all.filter((p: any) => p.active && p.stock_qty > 0 && ['expired', 'soon'].includes(expiryState(p.expiry_date, today) ?? ''));
+  const expired = expiring.filter((p: any) => expiryState(p.expiry_date, today) === 'expired').length;
 
   return (
     <div className="module-page">
       <PageHeader icon={<PackageSearch size={22} />} title={v.title}
-        subtitle={menu ? `${live.length} items on the menu${best?.sold_30d ? ` · best seller: ${best.name} (${num(best.sold_30d)} sold in 30 days)` : ''} · ${money(revenue30)} sold in 30 days${unsold ? ` · ${unsold} not sold at all` : ''}` : `Stock value ${money(value)} at cost · ${low} items low or out of stock`}
+        subtitle={menu ? `${live.length} items on the menu${best?.sold_30d ? ` · best seller: ${best.name} (${num(best.sold_30d)} sold in 30 days)` : ''} · ${money(revenue30)} sold in 30 days${unsold ? ` · ${unsold} not sold at all` : ''}` : `Stock value ${money(value)} at cost · ${low} items low or out of stock${expiring.length ? ` · ${expired ? `${expired} expired · ` : ''}${expiring.length - expired} expiring within 30 days` : ''}`}
         actions={can('catalog') && <div className="row">
           {view === 'products' && <button type="button" className="btn btn-secondary" onClick={() => setBulk(true)}><Upload size={16} /> Bulk upload</button>}
           <button type="button" className="btn btn-primary" onClick={() => setEdit({})}><Plus size={16} /> {v.add}</button>
@@ -113,6 +120,8 @@ export function StockPage({ view }: { view: CatalogView }) {
               <input className="form-input" style={{ maxWidth: menu ? 260 : 300 }} placeholder={menu ? 'Search name or category' : 'Search'} value={search} onChange={(e) => setSearch(e.target.value)} />
               {menu && hiddenCount > 0 && <label className="row small"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> Show hidden items ({hiddenCount})</label>}
               {menu && can('catalog') && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setShowDeleted((x) => !x)}>{showDeleted ? 'Hide deleted' : 'Deleted items'}</button>}
+              {!menu && (expiring.length > 0 || expiringOnly) && <button type="button" className={`btn btn-xs ${expiringOnly ? 'btn-primary' : 'btn-ghost btn-danger-text'}`} onClick={() => setExpiringOnly((x) => !x)}>
+                {expiringOnly ? 'Show all products' : `Expired / expiring soon (${expiring.length})`}</button>}
             </div>
             {kind === 'fuel' && <div className="mc-note" style={{ marginBottom: 12 }}>Fuel stock is kept per tank: record deliveries in Deliveries and tank dips in Pumps &amp; Shifts. Change the price per litre here.</div>}
             <div className="table-wrap">
@@ -148,7 +157,13 @@ export function StockPage({ view }: { view: CatalogView }) {
                     return (
                       <tr key={p.id} style={{ opacity: p.active ? 1 : 0.5 }}>
                         <td><strong>{p.name}</strong>{!p.active && <span className="small muted"> (hidden)</span>}{p.category && <div className="small muted">{p.category}</div>}
-                          {isWeighted(p) && <div className="small muted">Sold by weight · 1 {p.unit} = {fmtWeight(p.unit_grams)}{packText(p) ? ` · ${packText(p)}` : ''}</div>}</td>
+                          {isWeighted(p) && <div className="small muted">Sold by weight · 1 {p.unit} = {fmtWeight(p.unit_grams)}{packText(p) ? ` · ${packText(p)}` : ''}</div>}
+                          {p.expiry_date && <div className="small" style={{ marginTop: 2 }}>{(() => {
+                            const st = expiryState(p.expiry_date, today);
+                            return st === 'expired' || st === 'soon'
+                              ? <StatusBadge label={expiryText(p.expiry_date, today)} tone={st === 'expired' ? 'red' : 'yellow'} />
+                              : <span className="muted">{expiryText(p.expiry_date, today)}</span>;
+                          })()}</div>}</td>
                         {view !== 'products' && <td className="small">{KIND_LABEL[p.kind]}</td>}
                         <td className="num">{p.kind === 'ingredient' ? '—' : money(p.sale_price)}{p.kind === 'fuel' && ' /L'}{isWeighted(p) && <div className="small muted">per {p.unit} · {money(pricePerKg(p, p.sale_price) ?? 0)}/kg</div>}</td>
                         <td className="num">{p.track_stock ? <>{num(p.stock_qty)} {p.unit} {isLow && <StatusBadge label={p.stock_qty <= 0 ? 'Out' : 'Low'} tone={p.stock_qty <= 0 ? 'red' : 'yellow'} />}{isWeighted(p) && <div className="small muted">{stockText(p).split(' · ').slice(1).join(' · ')}</div>}</>
@@ -206,7 +221,7 @@ export function StockPage({ view }: { view: CatalogView }) {
 }
 
 export function ProductModal({ product, view, categories, onClose, onDone }: { product: any; view: CatalogView; categories: string[]; onClose: () => void; onDone: () => void }) {
-  const { business } = useAuth();
+  const { business, today } = useAuth();
   const { addToast } = useToast();
   const v = VIEW[view];
   const isNew = !product.id;
@@ -214,6 +229,7 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
     name: product.name ?? '', category: product.category ?? '', kind: product.kind ?? v.kind, unit: product.unit ?? v.unit,
     sku: product.sku ?? '', salePrice: product.sale_price !== undefined ? fromCents(product.sale_price) : '', trackStock: product.track_stock ?? (v.kind === 'menu' ? 0 : 1),
     reorderLevel: String(product.reorder_level ?? ''), openingQty: '', openingCost: '', priceReason: '', active: product.active ?? 1,
+    expiryDate: product.expiry_date ?? '',
   });
   const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }));
   // Sold by weight (any product): the selling unit, the supplier's pack and the till's quick buttons.
@@ -241,6 +257,7 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
       trackStock: f.kind !== 'menu', reorderLevel: Number(f.reorderLevel) || 0, active: Boolean(f.active),
       openingQty: Number(f.openingQty) || 0, openingCost: toCents(f.openingCost), priceReason: f.priceReason,
       ...(view === 'products' ? {
+        expiryDate: f.expiryDate || null,
         weight: w.on ? { unit: w.unit.trim(), grams, packName: w.packName.trim(), packKg: Number(w.packKg) > 0 ? Number(w.packKg) : null, quick: quickList } : (isWeighted(product) ? null : undefined),
         ...(isNew && w.on && packUnits ? { openingPacks: Number(w.packs) || 0, packCost: toCents(w.packCost) } : {}),
         ...(switching ? { stockIs: w.stockIs } : {}),
@@ -331,6 +348,10 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
         {isNew && !w.on && toCents(f.salePrice) > 0 && toCents(f.openingCost) > 0 && (
           <div className={toCents(f.salePrice) < toCents(f.openingCost) ? 'mc-warn' : 'mc-note'}>Profit per item {money(toCents(f.salePrice) - toCents(f.openingCost))}{toCents(f.salePrice) < toCents(f.openingCost) ? ' — selling below cost' : ''}</div>
         )}
+        <Field label="Expiry date (optional)">
+          <input type="date" className="form-input" value={f.expiryDate} onChange={(e) => set('expiryDate', e.target.value)} />
+          <span className="small muted">{f.expiryDate ? expiryText(f.expiryDate, today) : 'For food, medicine, drinks… — warned 30 days before. Purchases can update it.'}</span>
+        </Field>
         {!isNew && <p className="small muted" style={{ margin: 0 }}>Cost {money(Math.round(product.avg_cost ?? 0))} per {product.unit} (average of what was paid) · {stockText(product)} in stock. Stock changes through Purchases, sales and Waste / count.</p>}
         {priceChanged && <Field label="Why is the price changing? (optional)"><input className="form-input" value={f.priceReason} onChange={(e) => set('priceReason', e.target.value)} /></Field>}
         {!isNew && <label className="row"><input type="checkbox" checked={Boolean(f.active)} onChange={(e) => set('active', e.target.checked ? 1 : 0)} /> Active (uncheck to hide from selling)</label>}

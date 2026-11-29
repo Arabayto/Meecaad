@@ -1080,6 +1080,33 @@ try {
     for (const id of [bags, asIs]) await owner.post(`/products/${id}/delete`, { stock: 'loss', reason: 'test clean-up' });
     const pnl1 = (await owner.get(`/reports/summary?business=store&from=${today}&to=${today}`)).profit.store;
     assert.equal(pnl1.revenue - pnl0.revenue, 420 - 40, 'sales after the return');
+    // Expiry dates: set, refused when not a date, kept to the nearest by purchases, replaced when the shelf was empty, alerts.
+    const dayN = (n) => new Date(Date.parse(today + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'E bad', kind: 'item', salePrice: 100, expiryDate: '2026-02-30' })).status, 400, 'not a date');
+    const milk = (await owner.post('/products', { business: 'store', name: 'E milk', kind: 'item', salePrice: 120, openingQty: 10, openingCost: 80, expiryDate: dayN(10) })).id;
+    const getP = async (id) => (await owner.get('/products?business=store')).find((x) => x.id === id);
+    assert.equal((await getP(milk)).expiry_date, dayN(10));
+    await owner.post('/purchases', { business: 'store', items: [{ product: milk, qty: 10, total: 800, expiry: dayN(40) }], paid: 800, method: 'cash' });
+    assert.equal((await getP(milk)).expiry_date, dayN(10), 'stock on the shelf still expires first: the nearest date is kept');
+    await owner.post('/purchases', { business: 'store', items: [{ product: milk, qty: 5, total: 400, expiry: dayN(5) }], paid: 400, method: 'cash' });
+    assert.equal((await getP(milk)).expiry_date, dayN(5), 'an earlier date replaces it');
+    await owner.post('/stock/adjust', { product: milk, type: 'adjustment', countedQty: 0, reason: 'sold out' });
+    await owner.post('/purchases', { business: 'store', items: [{ product: milk, qty: 6, total: 480, expiry: dayN(60) }], paid: 480, method: 'cash' });
+    assert.equal((await getP(milk)).expiry_date, dayN(60), 'empty shelf: the new delivery\'s date');
+    const pi = sql(`SELECT expiry_date FROM purchase_items WHERE product_id = '${milk}' ORDER BY rowid`).map((r) => r.expiry_date);
+    assert.deepEqual(pi, [dayN(40), dayN(5), dayN(60)], 'each delivery keeps its own date');
+    const old = (await owner.post('/products', { business: 'store', name: 'E old yogurt', kind: 'item', salePrice: 100, openingQty: 3, openingCost: 50, expiryDate: dayN(-2) })).id;
+    await owner.ok('PATCH', `/products/${milk}`, { expiryDate: dayN(7) });
+    let al = (await owner.get('/dashboard?business=store')).alerts.map((a) => a.title);
+    assert.ok(al.includes('Expired: E old yogurt') && al.includes('Expires in 7 days: E milk'), 'expiry alerts');
+    await owner.ok('PATCH', `/products/${milk}`, { expiryDate: null });
+    assert.equal((await getP(milk)).expiry_date, null, 'date cleared');
+    const bulkE = await owner.post('/products/bulk', { business: 'store', rows: [{ name: 'E dates box', cost: 300, price: 450, qty: 4, expiry: dayN(20) }] });
+    assert.equal((await getP(bulkE.ids[0])).expiry_date, dayN(20), 'bulk upload with expiry');
+    assert.equal((await owner.call('POST', '/products/bulk', { business: 'store', rows: [{ name: 'E bad bulk', cost: 1, price: 2, qty: 1, expiry: '31/13/2027' }] })).status, 400);
+    for (const id of [milk, old, bulkE.ids[0]]) await owner.post(`/products/${id}/delete`, { stock: 'loss', reason: 'test clean-up' });
+    al = (await owner.get('/dashboard?business=store')).alerts.map((a) => a.title);
+    assert.ok(!al.some((t) => t.includes('E old yogurt')), 'deleted products give no expiry alert');
     for (const id of [rice, sugar, plain]) {
       const p = (await owner.get('/products?business=store')).find((x) => x.id === id);
       await owner.post(`/products/${id}/delete`, p.stock_qty > 0 ? { stock: 'loss', reason: 'test clean-up' } : {});
