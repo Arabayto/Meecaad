@@ -54,6 +54,8 @@ const routes: [string, string, Handler, Perm | ''][] = [
   ['POST', '/customers/:id/delete', cat.customers.remove, ''],
   ['POST', '/customers/:id/restore', cat.customers.restore, ''],
   ['GET', '/customers/:id/statement', cat.customers.statement, ''],
+  ['POST', '/customers/:id/debt', ops.createDebt, ''],
+  ['POST', '/debts/:id/void', ops.voidDebt, ''],
   ['GET', '/suppliers', cat.suppliers.list, ''],
   ['POST', '/suppliers', cat.suppliers.create, ''],
   ['PATCH', '/suppliers/:id', cat.suppliers.update, ''],

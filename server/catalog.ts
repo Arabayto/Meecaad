@@ -4,6 +4,7 @@ import {
   HttpError, Tx, all, bad, bizScope, bool, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, placeholders, qty, requireBiz, round3, str,
   assertDayOpen, today, BUSINESSES, type Ctx, type Perm,
 } from './lib';
+import { addManualDebt } from './ops';
 
 // The restaurant sells menu items only (no ingredient stock).
 const KINDS: Record<string, string[]> = { restaurant: ['menu'], store: ['item'], fuel: ['fuel'] };
@@ -438,6 +439,14 @@ function party(kind: 'customer' | 'supplier') {
         id, str(ctx.body.name, 'Name', { required: true, max: 120 }), str(ctx.body.phone, 'Phone', { max: 40 }), str(ctx.body.notes, 'Notes', { max: 500 }), nowIso(), ctx.user.id);
       tx.run(`INSERT INTO ${links} (${col}, business_id) VALUES (?,?)`, id, business);
       tx.audit('create', kind, id, business, { name: ctx.body.name });
+      // A new customer who already owes money (an old debt): added with them, in the same save.
+      if (kind === 'customer' && Number(ctx.body.openingDebt) > 0) {
+        requireBiz(ctx, business, business === 'fuel' ? 'fuel' : 'sell');
+        const date = entryDate(ctx.body.date);
+        await assertDayOpen(ctx.db, business, date);
+        addManualDebt(tx, { id: newId(), business, customer: { id, name: String(ctx.body.name).trim() }, date,
+          amount: cents(ctx.body.openingDebt, 'Already owes', { min: 1 }), note: str(ctx.body.debtNote, 'What is it for', { max: 300 }) ?? 'Old debt', userId: ctx.user.id });
+      }
       return tx.commit(idemKey(ctx), { id });
     },
     async update(ctx: Ctx) {
@@ -483,7 +492,7 @@ function party(kind: 'customer' | 'supplier') {
         throw new HttpError(409, kind === 'customer' ? `${c.name} still owes ${amount}. Collect it (or record the payment) before deleting.` : `We still owe ${c.name} ${amount}. Pay it before deleting.`);
       }
       const refs = kind === 'customer'
-        ? ['sales', 'money_movements', 'fuel_shift_payments', 'journal_lines', 'fuel_sales', 'duty_sales']
+        ? ['sales', 'money_movements', 'customer_debts', 'fuel_shift_payments', 'journal_lines', 'fuel_sales', 'duty_sales']
         : ['purchases', 'expenses', 'money_movements', 'journal_lines', 'fuel_stock_log'];
       const used = await first<{ n: number }>(ctx.db, `SELECT ${refs.map((t) => `(SELECT COUNT(*) FROM ${t} WHERE ${col} = ?1)`).join(' + ')} AS n`, c.id);
       const tx = new Tx(ctx.db, ctx.user);

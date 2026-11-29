@@ -19,7 +19,7 @@ functions/api/[[path]].ts  router: auth, CSRF check, permission check, JSON erro
 server/lib.ts              validation, roles/permissions, journal posting, atomic write batch (Tx)
 server/auth.ts             sign-in, sessions, users
 server/catalog.ts          products, stock adjustments, customers, suppliers, payment methods, tanks, pumps
-server/ops.ts              sales, returns, purchases, expenses, debt payments (customers paying, suppliers paid)
+server/ops.ts              sales, returns, purchases, expenses, debt payments (customers paying, suppliers paid), debts added by hand
 server/fuel.ts             shift meter readings, tank dips, fuel reconciliation
 server/reports.ts          owner dashboard, alerts, reports, daily closing, audit log
 src/pages/*                one page per screen
@@ -88,6 +88,15 @@ Each portal — store, restaurant, fuel station — has its own two pages, and e
 - **Sales — store only:** the pharmacy's sales page (see Store above). Profit per item and per period is on Profit Tracking; cashiers do not see cost or profit.
 
 All of it is read from the same journal as the rest of the system, so it always agrees with Reports and the closings.
+
+## Customer debts (store, restaurant, fuel station)
+
+Each business's **Customers & debts** page (fuel: Credit Customers) lists who owes what, with the last credit and last payment.
+
+- **Debt from a sale:** a sale marked *debt* / *on credit* (store, restaurant) or a fuel sale given as a customer debt.
+- **Debt added by hand:** *Add debt* on a customer (amount, date, what for), or *Already owes* when adding a new customer, for an old debt from the notebook or goods given outside the till. In the books it is the customer's debt against the owner's opening balance: no money leaves the till, and it is not a sale or profit. Whoever sells in that business can add one (the fuel staff at the fuel station). A debt added by mistake is cancelled from the customer's statement (*Cancel debt*, manager or owner, reason required), but only while it is still owed: cancel the payment first.
+- **Payments:** *Receive payment* takes any amount up to what is owed (*All* / *Half* buttons; it shows what will still be owed), in Cash / Zaad / Edahab. A wrong payment is cancelled from the statement.
+- **Statement:** every debt and payment with the running balance, printable. A customer who still owes cannot be deleted.
 
 ## Deleting things (products, customers, suppliers)
 

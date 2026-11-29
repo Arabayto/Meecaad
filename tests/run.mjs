@@ -1126,6 +1126,61 @@ try {
     await owner.post('/closing', { business: 'store', date: today, counted: Object.fromEntries(pre.lines.map((l) => [l.method_id, l.expected])), explanation: 'Recount after weight products' });
   });
 
+  await step('manual debts in every business: added by hand (or with a new customer), paid in parts or in full, cancelled; never a sale or profit', async () => {
+    await owner.post('/users', { fullName: 'Pump staff', username: 'pumpstaff', password: 'pump-pass-1', access: { fuel: 'staff' } });
+    const staff = { store: client(), restaurant: client(), fuel: client() };
+    await staff.store.post('/auth/login', { username: 'storecash', password: 'store-pass-1' });
+    await staff.restaurant.post('/auth/login', { username: 'cashier1', password: 'till-pass-7' });
+    await staff.fuel.post('/auth/login', { username: 'pumpstaff', password: 'pump-pass-1' });
+    const balance = async (b, id) => (await owner.get(`/customers?business=${b}`)).find((x) => x.id === id).balance;
+    const todayClosing = (await owner.get('/closing?business=store')).find((c) => c.entry_date === today && !c.reopened_at);
+    if (todayClosing) await owner.post(`/closing/${todayClosing.id}/reopen`, { reason: 'Old debts' });
+    for (const b of ['store', 'restaurant', 'fuel']) {
+      const before = (await owner.get(`/tracking/profit?business=${b}&from=${today}&to=${today}`)).totals;
+      // A new customer who already owes money from the notebook.
+      const id = (await owner.post('/customers', { business: b, name: `Old debtor ${b}`, openingDebt: 2000, debtNote: 'Notebook' })).id;
+      assert.equal(await balance(b, id), 2000, `${b}: added with the old debt`);
+      // The people who sell there add a debt by hand.
+      const shift0 = b === 'restaurant' && await staff.restaurant.get('/shifts/mine?business=restaurant');
+      await staff[b].post(`/customers/${id}/debt`, { business: b, amount: 500, note: 'Goods taken on Friday' });
+      // Adding a debt is not drawer work: the cashier's shift (money to hand over) does not change.
+      if (shift0) assert.equal((await staff.restaurant.get('/shifts/mine?business=restaurant')).activity, shift0.activity, 'not shift activity');
+      assert.equal(await balance(b, id), 2500, `${b}: debt added by staff`);
+      for (const amount of ['', 0, -5, 'abc']) assert.equal((await owner.call('POST', `/customers/${id}/debt`, { business: b, amount })).status, 400, `${b}: amount "${amount}"`);
+      const other = b === 'store' ? 'restaurant' : 'store';
+      assert.equal((await staff[b].call('POST', `/customers/${id}/debt`, { business: other, amount: 100 })).status, 403, `${b}: not in another business`);
+      // Paid in parts, then in full; never more than owed.
+      await owner.post('/money', { type: 'customer_payment', business: b, customer: id, method: 'cash', amount: 1000 });
+      assert.equal(await balance(b, id), 1500, `${b}: part payment`);
+      assert.equal((await owner.call('POST', '/money', { type: 'customer_payment', business: b, customer: id, method: 'zaad', amount: 1501 })).status, 400, `${b}: not more than owed`);
+      await owner.post('/money', { type: 'customer_payment', business: b, customer: id, method: 'zaad', amount: 1500 });
+      assert.equal(await balance(b, id), 0, `${b}: paid in full`);
+      // A debt added by mistake is cancelled (managers/owner, with a reason) — not once it has been paid.
+      const extra = (await staff[b].post(`/customers/${id}/debt`, { business: b, amount: 300 })).id;
+      assert.equal((await staff[b].call('POST', `/debts/${extra}/void`, { reason: 'mistake' })).status, 403, `${b}: staff cannot cancel`);
+      assert.equal((await owner.call('POST', `/debts/${extra}/void`, {})).status, 400, `${b}: reason needed`);
+      await owner.post(`/debts/${extra}/void`, { reason: 'Typed twice' });
+      assert.equal(await balance(b, id), 0, `${b}: cancelled debt is gone`);
+      assert.equal((await owner.call('POST', `/debts/${extra}/void`, { reason: 'again' })).status, 409);
+      const paid = (await owner.post(`/customers/${id}/debt`, { business: b, amount: 400 })).id;
+      await owner.post('/money', { type: 'customer_payment', business: b, customer: id, method: 'cash', amount: 400 });
+      assert.equal((await owner.call('POST', `/debts/${paid}/void`, { reason: 'x' })).status, 400, `${b}: paid debt cannot be cancelled`);
+      // The statement shows each step with the running balance.
+      const st = await owner.get(`/customers/${id}/statement?business=${b}`);
+      assert.deepEqual(st.lines.map((l) => [l.type, l.amount, l.balance]), [
+        ['manual_debt', 2000, 2000], ['manual_debt', 500, 2500], ['customer_payment', -1000, 1500], ['customer_payment', -1500, 0],
+        ['manual_debt', 300, 300], ['manual_debt_void', -300, 0], ['manual_debt', 400, 400], ['customer_payment', -400, 0]], `${b}: statement`);
+      // Not a sale, not profit; the money collected is in Xisaab xidh as debts collected.
+      const after = (await owner.get(`/tracking/profit?business=${b}&from=${today}&to=${today}`)).totals;
+      assert.deepEqual([after.revenue, after.profit], [before.revenue, before.profit], `${b}: no revenue or profit from debts`);
+      const xs = await owner.get(`/tracking/xisaab?business=${b}&date=${today}`);
+      assert.ok(xs.transactions.some((t) => t.type === 'manual_debt' && t.kind === 'Debt added' && t.source === 'debts'), `${b}: shown in xisaab`);
+      // A customer who still owes cannot be deleted.
+      await owner.post(`/customers/${id}/debt`, { business: b, amount: 100 });
+      assert.equal((await owner.call('POST', `/customers/${id}/delete`, {})).status, 409, `${b}: owes, cannot delete`);
+    }
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.
@@ -1172,7 +1227,7 @@ try {
     const kept = ['users', 'user_businesses', 'businesses', 'payment_methods', 'app_settings', 'expense_categories', 'restaurant_tables', 'exchange_rates'];
     const before = Object.fromEntries(kept.map((t) => [t, count(t)]));
     const wiped = ['journal_lines', 'journal_entries', 'account_balances', 'daily_totals', 'item_daily', 'sales_daily', 'sale_return_items', 'sale_returns', 'sale_payments',
-      'order_sales', 'sale_items', 'open_order_items', 'open_orders', 'sales', 'purchase_items', 'purchases', 'expenses', 'money_movements', 'daily_closing_lines',
+      'order_sales', 'sale_items', 'open_order_items', 'open_orders', 'sales', 'purchase_items', 'purchases', 'expenses', 'money_movements', 'customer_debts', 'daily_closing_lines',
       'daily_closings', 'shift_closing_lines', 'shift_closings', 'period_locks', 'duty_sales', 'duty_shifts', 'fuel_sales', 'fuel_sessions', 'fuel_shift_payments',
       'fuel_shift_readings', 'fuel_shifts', 'tank_dips', 'fuel_stock_log', 'fuel_items', 'fuel_pumps', 'fuel_tanks', 'stock_movements', 'price_changes',
       'product_images', 'products', 'customer_businesses', 'customers', 'supplier_businesses', 'suppliers', 'idempotency_keys', 'login_attempts'];

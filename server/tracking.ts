@@ -116,10 +116,11 @@ const KIND: Record<string, string> = {
   purchase: 'Purchase', fuel_stock_in: 'Stock bought', sale_void: 'Sale cancelled', fuel_sale_void: 'Sale cancelled', sale_return: 'Return',
   purchase_void: 'Purchase cancelled', expense_void: 'Expense cancelled', closing_diff: 'Closing difference', shift_diff: 'Shift difference',
   fuel_shift: 'Shift difference', customer_payment_void: 'Payment cancelled', supplier_payment_void: 'Payment cancelled',
+  manual_debt: 'Debt added', manual_debt_void: 'Debt cancelled',
 };
 const SOURCE: Record<string, string> = {
   sale: 'sales', fuel_sale: 'sales', sale_void: 'sales', fuel_sale_void: 'sales', sale_return: 'sales',
-  customer_payment: 'debts', customer_payment_void: 'debts', supplier_payment_void: 'suppliers', expense: 'expenses', expense_void: 'expenses',
+  customer_payment: 'debts', customer_payment_void: 'debts', manual_debt: 'debts', manual_debt_void: 'debts', supplier_payment_void: 'suppliers', expense: 'expenses', expense_void: 'expenses',
   supplier_payment: 'suppliers', purchase: 'suppliers', fuel_stock_in: 'suppliers', purchase_void: 'suppliers',
 };
 

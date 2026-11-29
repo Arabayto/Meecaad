@@ -11,7 +11,7 @@ import { HttpError, Tx, addDays, all, bad, cents, first, idemKey, newId, nowIso,
 
 const SHIFT_BUSINESSES = ['restaurant'];
 // Owner money moves (transfers, owner in/out) and the closing's own entries are not drawer money.
-const NOT_DRAWER = ['shift_diff', 'shift_reopen', 'transfer', 'transfer_void', 'owner_in', 'owner_in_void', 'owner_out', 'owner_out_void', 'opening_stock'];
+const NOT_DRAWER = ['shift_diff', 'shift_reopen', 'transfer', 'transfer_void', 'owner_in', 'owner_in_void', 'owner_out', 'owner_out_void', 'opening_stock', 'manual_debt', 'manual_debt_void'];
 const GROUP: Record<string, string> = {
   sale: 'sales_in', sale_void: 'sales_in', sale_return: 'sales_in',
   customer_payment: 'collections', customer_payment_void: 'collections',

@@ -433,6 +433,57 @@ export async function createMovement(ctx: Ctx) {
   return tx.commit(idemKey(ctx), { id });
 }
 
+// ── Manual debts ────────────────────────────────────────────────
+/** Who may add a debt by hand or collect one: the people who sell there (the fuel staff at the fuel station). */
+const debtPerm = (business: unknown) => (business === 'fuel' ? 'fuel' : 'sell') as 'fuel' | 'sell';
+
+/**
+ * Adds a debt that did not come from a sale (an old debt, goods given outside the till) to `tx`.
+ * Receivable (the customer) against owner (opening balance): no cash moves, it is not a sale or profit.
+ */
+export function addManualDebt(tx: Tx, d: { id: string; business: string; customer: { id: string; name: string }; date: string; amount: number; note: string | null; userId: string }) {
+  tx.journal({ business: d.business, date: d.date, type: 'manual_debt', refType: 'debt', refId: d.id, amount: d.amount,
+    memo: `Debt added by hand: ${d.customer.name}${d.note ? ` — ${d.note}` : ''}` },
+    [{ account: 'receivable', amount: d.amount, customer: d.customer.id }, { account: 'owner', amount: -d.amount }]);
+  tx.run(`INSERT INTO customer_debts (id, business_id, customer_id, entry_date, amount, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)`,
+    d.id, d.business, d.customer.id, d.date, d.amount, d.note, d.userId, nowIso());
+  tx.audit('create', 'manual_debt', d.id, d.business, { customer: d.customer.name, amount: d.amount, note: d.note });
+}
+
+/** POST /customers/:id/debt { business, amount, date?, note? } */
+export async function createDebt(ctx: Ctx) {
+  const b = ctx.body;
+  const business = requireBiz(ctx, b.business, debtPerm(b.business));
+  const customer = await partyIn(ctx.db, 'customer', ctx.params.id, business);
+  if (!customer) throw bad('Choose the customer');
+  const date = entryDate(b.date);
+  await assertDayOpen(ctx.db, business, date);
+  const amount = cents(b.amount, 'Amount', { min: 1 });
+  const note = str(b.note, 'What is it for', { max: 300 });
+  const id = newId();
+  const tx = new Tx(ctx.db, ctx.user);
+  addManualDebt(tx, { id, business, customer, date, amount, note, userId: ctx.user.id });
+  return tx.commit(idemKey(ctx), { id });
+}
+
+/** POST /debts/:id/void { reason } — a debt added by mistake. Only what is still owed can be cancelled. */
+export async function voidDebt(ctx: Ctx) {
+  const d = await first<any>(ctx.db, `SELECT d.*, c.name AS customer_name FROM customer_debts d JOIN customers c ON c.id = d.customer_id WHERE d.id = ?`, ctx.params.id);
+  if (!d) throw new HttpError(404, 'Not found');
+  const business = requireBiz(ctx, d.business_id, 'void');
+  if (d.status !== 'completed') throw new HttpError(409, 'Already cancelled');
+  const reason = str(ctx.body.reason, 'Reason', { required: true, max: 300 });
+  const owed = await customerBalance(ctx.db, business, d.customer_id);
+  if (owed < d.amount) throw bad(`${d.customer_name} owes only ${(owed / 100).toFixed(2)} now: cancel the payment first, then this debt`);
+  const date = today();
+  await assertDayOpen(ctx.db, business, date);
+  const tx = new Tx(ctx.db, ctx.user);
+  tx.run(`UPDATE customer_debts SET status = 'voided', void_reason = ?, voided_by = ?, voided_at = ? WHERE id = ? AND status = 'completed'`, reason, ctx.user.id, nowIso(), d.id);
+  await tx.reverse('debt', d.id, date, 'manual_debt_void', `Cancelled debt of ${d.customer_name}: ${reason}`);
+  tx.audit('void', 'manual_debt', d.id, business, { reason, amount: d.amount });
+  return tx.commit(idemKey(ctx), { id: d.id });
+}
+
 export async function voidMovement(ctx: Ctx) {
   const m = await first<any>(ctx.db, 'SELECT * FROM money_movements WHERE id = ?', ctx.params.id);
   if (!m) throw new HttpError(404, 'Not found');
