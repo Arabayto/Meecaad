@@ -285,3 +285,11 @@ button.ph-stat.on { box-shadow: 0 0 0 2px var(--ph-primary); }
 .ph-weight-btn:hover:not(:disabled) { background: var(--primary, #0B8F08); color: #fff; }
 .ph-weight-btn:disabled { opacity: .6; cursor: wait; }
 .ph-weight-done { margin-top: 4px; font-size: 12px; color: var(--primary-dark, #066006); line-height: 1.4; }
+
+/* Sale line: sell rice by the whole haaf or by the nus-rodol; discounts as % or $. */
+.ph-sales .ph-by, .ph-by { display: inline-flex; border: 1px solid #ced4da; border-radius: 8px; overflow: hidden; margin-right: 4px; }
+.ph-by button { border: 0; background: #fff; padding: 4px 9px; font: inherit; font-size: 12.5px; font-weight: 600; color: #495057; cursor: pointer; }
+.ph-by button.on { background: var(--primary, #0B8F08); color: #fff; }
+.ph-disc { display: inline-flex; align-items: center; gap: 2px; }
+.ph-disc .ph-qty { width: 64px; }
+.ph-disc__kind { min-width: 30px; height: 32px; border: 1px solid #ced4da; border-radius: 8px; background: #f8f9fa; font-weight: 700; color: #495057; cursor: pointer; }

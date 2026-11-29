@@ -39,6 +39,22 @@ export async function createSale(ctx: Ctx) {
  * so callers like "pay an open order" can add their own statements to the
  * same atomic batch.
  */
+/**
+ * A discount given as a percentage (`discountPct`, 0–100) or an amount in cents (`discount`), on `gross` cents.
+ * Rounded to the cent; never more than `gross`. The browser works it out the same way.
+ */
+export function discountOf(src: any, gross: number, name: string): { amount: number; pct: number | null } {
+  const rawPct = src?.discountPct;
+  if (rawPct !== undefined && rawPct !== null && rawPct !== '' && Number(rawPct) !== 0) {
+    const pct = Number(rawPct);
+    if (!(pct > 0 && pct <= 100)) throw bad(`${name}: a percentage between 0 and 100`);
+    return { amount: Math.round((gross * pct) / 100), pct: Math.round(pct * 100) / 100 };
+  }
+  const amount = cents(src?.discount ?? 0, name);
+  if (amount > gross) throw bad(`${name} is more than the ${name.startsWith('Discount on') ? 'line' : 'sale'}`);
+  return { amount, pct: null };
+}
+
 export async function prepareSale(ctx: Ctx, b: any) {
   const business = requireBiz(ctx, b.business, 'sell');
   if (business === 'fuel') throw bad('Fuel sales are recorded from pump meter readings');
@@ -51,12 +67,15 @@ export async function prepareSale(ctx: Ctx, b: any) {
     const p = products.find((x) => x.id === String(i.product));
     if (!p) throw bad('One of the items is not available for sale');
     const q = qty(i.qty, `Quantity of ${p.name}`, { positive: true });
+    // Wholesale: whole units only (a full haaf, sack, kartoon) — never split, never a decimal.
+    if (p.wholesale && !Number.isInteger(q)) throw bad(`${p.name} is sold wholesale: whole ${p.unit} only (1, 2, 3 …), not ${q}`);
     const unitCost = p.track_stock ? p.avg_cost : 0;
-    return { id: newId(), p, qty: q, price: p.sale_price, total: Math.round(q * p.sale_price), unitCost, cost: Math.round(q * unitCost) };
+    const gross = Math.round(q * p.sale_price);
+    const d = discountOf(i, gross, `Discount on ${p.name}`);
+    return { id: newId(), p, qty: q, price: p.sale_price, total: gross - d.amount, discount: d.amount, discountPct: d.pct, mode: p.wholesale ? 'wholesale' : 'retail', unitCost, cost: Math.round(q * unitCost) };
   });
   const subtotal = lines.reduce((s: number, l: any) => s + l.total, 0);
-  const discount = cents(b.discount ?? 0, 'Discount');
-  if (discount > subtotal) throw bad('Discount is more than the sale');
+  const { amount: discount, pct: discountPct } = discountOf(b, subtotal, 'Discount');
   const total = subtotal - discount;
   const payments: { method: string; amount: number }[] = [];
   for (const pay of Array.isArray(b.payments) ? b.payments : []) {
@@ -75,12 +94,12 @@ export async function prepareSale(ctx: Ctx, b: any) {
 
   const id = newId();
   const tx = new Tx(ctx.db, ctx.user);
-  tx.run(`INSERT INTO sales (id, business_id, number, entry_date, customer_id, subtotal, discount, total, paid_amount, credit_amount, cost_total, note, created_by, created_at)
-          VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sales WHERE business_id = ?), ?,?,?,?,?,?,?,?,?,?,?)`,
-    id, business, business, date, customer?.id, subtotal, discount, total, paid, credit, stockOut, str(b.note, 'Note', { max: 300 }), ctx.user.id, nowIso());
+  tx.run(`INSERT INTO sales (id, business_id, number, entry_date, customer_id, subtotal, discount, discount_pct, total, paid_amount, credit_amount, cost_total, note, created_by, created_at)
+          VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sales WHERE business_id = ?), ?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, business, business, date, customer?.id, subtotal, discount, discountPct, total, paid, credit, stockOut, str(b.note, 'Note', { max: 300 }), ctx.user.id, nowIso());
   for (const l of lines) {
-    tx.run('INSERT INTO sale_items (id, sale_id, product_id, name, qty, unit_price, unit_cost, line_total) VALUES (?,?,?,?,?,?,?,?)',
-      l.id, id, l.p.id, l.p.name, l.qty, l.price, l.unitCost, l.total);
+    tx.run('INSERT INTO sale_items (id, sale_id, product_id, name, qty, unit_price, unit_cost, line_total, discount, discount_pct, mode) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      l.id, id, l.p.id, l.p.name, l.qty, l.price, l.unitCost, l.total, l.discount, l.discountPct, l.mode);
     if (l.p.track_stock) tx.stock({ business, product: l.p.id, date, type: 'sale', qty: -l.qty, unitCost: l.p.avg_cost, value: -l.cost, refType: 'sale', refId: id });
   }
   for (const p of payments) tx.run('INSERT INTO sale_payments (id, sale_id, method_id, amount) VALUES (?,?,?,?)', newId(), id, p.method, p.amount);
@@ -167,12 +186,13 @@ export async function returnSale(ctx: Ctx) {
   const date = today();
   await assertDayOpen(ctx.db, business, date);
   await assertShiftCurrent(ctx, business);
-  const saleItems = await all<any>(ctx.db, `SELECT si.*, p.track_stock FROM sale_items si JOIN products p ON p.id = si.product_id WHERE sale_id = ?`, s.id);
+  const saleItems = await all<any>(ctx.db, `SELECT si.*, p.track_stock, p.unit FROM sale_items si JOIN products p ON p.id = si.product_id WHERE sale_id = ?`, s.id);
   const factor = s.subtotal > 0 ? s.total / s.subtotal : 0;   // share of each line after the sale discount
   const chosen = (Array.isArray(b.items) ? b.items : []).map((r: any) => {
     const si = saleItems.find((x) => x.id === String(r.saleItem));
     if (!si) throw bad('Item is not on this sale');
     const q = qty(r.qty, `Quantity of ${si.name}`, { positive: true });
+    if (si.mode === 'wholesale' && !Number.isInteger(q)) throw bad(`${si.name} was sold wholesale: return whole ${si.unit} only`);
     if (q > round3(si.qty - si.returned_qty)) throw bad(`Only ${round3(si.qty - si.returned_qty)} of ${si.name} can be returned`);
     const full = round3(si.returned_qty + q) >= si.qty;
     // The last unit returned takes whatever is left of the line, so rounding never leaves cents behind.

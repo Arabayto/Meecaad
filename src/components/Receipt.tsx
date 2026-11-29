@@ -2,21 +2,29 @@ import { money, num } from '../api';
 import { fmtTime } from './ui';
 import { isWeighted, qtyText } from './weight';
 
-/** Printable sale receipt. */
+const pctText = (p: number | null | undefined) => (p ? ` (${num(p, 2)}%)` : '');
+
+/** Printable sale receipt: lines with their discount, the sale discount, and how it was sold (wholesale / retail). */
 export function SaleReceipt({ sale }: { sale: any }) {
+  const modes = [...new Set((sale.items ?? []).map((i: any) => i.mode).filter(Boolean))] as string[];
+  const mode = modes.length === 2 ? 'Wholesale + Retail' : modes[0] === 'wholesale' ? 'Wholesale' : modes[0] === 'retail' ? 'Retail' : null;
+  const lineDiscounts = (sale.items ?? []).reduce((t: number, i: any) => t + (i.discount ?? 0), 0);
   return (
     <div className="receipt print-area">
       <img className="receipt-logo" src="/logo.svg" alt="" />
       <h3>{sale.business_name}</h3>
       <p className="center small">Receipt #{sale.number} · {fmtTime(sale.created_at)}</p>
       {sale.customer_name && <p className="center small">Customer: {sale.customer_name}</p>}
+      {mode && sale.business_id === 'store' && <p className="center small"><strong>Sale: {mode}</strong></p>}
       {sale.status === 'voided' && <p className="center" style={{ color: '#b91c1c', fontWeight: 800 }}>CANCELLED — {sale.void_reason}</p>}
       <hr />
       <table>
         <tbody>
           {sale.items.map((i: any) => (
             <tr key={i.id}>
-              <td>{i.name}<div className="muted">{isWeighted(i) ? qtyText(i, i.qty) : num(i.qty)} × {money(i.unit_price)}{i.returned_qty > 0 ? ` · returned ${num(i.returned_qty)}` : ''}</div></td>
+              <td>{i.name}{i.mode && sale.business_id === 'store' ? <span className="muted"> · {i.mode === 'wholesale' ? 'Wholesale' : 'Retail'}</span> : null}
+                <div className="muted">{isWeighted(i) ? qtyText(i, i.qty) : `${num(i.qty)}${i.mode === 'wholesale' && i.unit ? ` ${i.unit}` : ''}`} × {money(i.unit_price)}{i.returned_qty > 0 ? ` · returned ${num(i.returned_qty)}` : ''}</div>
+                {i.discount > 0 && <div className="muted">Discount{pctText(i.discount_pct)} −{money(i.discount)} (was {money(i.line_total + i.discount)})</div>}</td>
               <td className="num">{money(i.line_total)}</td>
             </tr>
           ))}
@@ -25,7 +33,9 @@ export function SaleReceipt({ sale }: { sale: any }) {
       <hr />
       <table>
         <tbody>
-          {sale.discount > 0 && <><tr><td>Subtotal</td><td className="num">{money(sale.subtotal)}</td></tr><tr><td>Discount</td><td className="num">−{money(sale.discount)}</td></tr></>}
+          {(sale.discount > 0 || lineDiscounts > 0) && <tr><td>Subtotal</td><td className="num">{money(sale.subtotal)}</td></tr>}
+          {sale.discount > 0 && <tr><td>Discount on the sale{pctText(sale.discount_pct)}</td><td className="num">−{money(sale.discount)}</td></tr>}
+          {sale.discount + lineDiscounts > 0 && <tr><td>You saved</td><td className="num">{money(sale.discount + lineDiscounts)}</td></tr>}
           <tr><td><strong>Total</strong></td><td className="num"><strong>{money(sale.total)}</strong></td></tr>
           {sale.payments.map((p: any) => <tr key={p.id}><td>Paid {p.method_name}</td><td className="num">{money(p.amount)}</td></tr>)}
           {sale.credit_amount > 0 && <tr><td><strong>On credit (owed)</strong></td><td className="num"><strong>{money(sale.credit_amount)}</strong></td></tr>}

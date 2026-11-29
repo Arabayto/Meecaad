@@ -80,6 +80,12 @@ Rice, sugar, flour, dates, lentils, xalwad — any store product can be marked *
 - Settings can be changed or removed later; nothing already sold changes.
 - The store Sales page and its New Sale window use the system's own colours (Meecaad green), in the pharmacy's layout.
 
+## Wholesale, retail and discounts (store)
+
+- **Wholesale price** (next to *Sold by weight* on the product form): the product is sold only in whole units — a full haaf, sack or kartoon (1, 2, 3 …). No nus-nus, rubuc, nus-rodol, half units or decimals: the till takes whole numbers only and the server refuses anything else (returns too). A wholesale product is not sold by weight; ticking it on a product sold by weight turns its stock and price back into whole packs (same value).
+- **Retail rice (sold by weight with a pack)**: typing “rice 1” adds **1 haaf** (25 kg, priced from the nus-rodol price); the line has a *haaf / nus-rodol* switch. “rice 1x” adds 1 nus-rodol, “rice 4x4” adds 16; the 1× 2× 3× 4× buttons and “4x4” in the quantity box work too.
+- **Discounts**: each sale line and the whole sale take a discount in **%** or **$** (tap to switch). The line total is after its discount; the sale discount comes off the subtotal; returns, profit and reports use what was actually paid. The receipt shows each discount (with its %), the subtotal, what the customer saved, and whether each line — and the sale — was **Wholesale** or **Retail**.
+
 ## Profit tracking and Xisaab Xidh (every business on its own)
 
 Each portal — store, restaurant, fuel station — has its own two pages, and each shows **only that business** (the owner admin keeps the combined view).

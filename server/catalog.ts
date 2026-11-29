@@ -72,6 +72,10 @@ export async function createProduct(ctx: Ctx) {
     ? Number(cents(b.packCost ?? 0, 'Cost of one pack')) / w!.pack_units!
     : Number(cents(b.openingCost ?? 0, 'Cost price'));
   const name = str(b.name, 'Name', { required: true, max: 120 })!;
+  // Wholesale: sold in whole units only (haaf, sack, kartoon) — so never by weight.
+  const wholesale = kind === 'item' && bool(b.wholesale);
+  if (wholesale && w) throw bad('A wholesale product is sold in whole units: untick "Sold by weight"');
+  if (wholesale && openingQty !== Math.round(openingQty)) throw bad('A wholesale product is counted in whole units');
   await assertNameFree(ctx, business, name);
   const date = entryDate(b.date);
   const tx = new Tx(ctx.db, ctx.user);
@@ -84,6 +88,7 @@ export async function createProduct(ctx: Ctx) {
     w?.unit_grams ?? null, w?.pack_name ?? null, w?.pack_units ?? null, w?.quick_qty ?? null, nowIso(), ctx.user.id);
   const expiry = kind === 'item' ? expiryDate(b.expiryDate) : null;
   if (expiry) tx.run('UPDATE products SET expiry_date = ? WHERE id = ?', expiry, id);
+  if (wholesale) tx.run('UPDATE products SET wholesale = 1 WHERE id = ?', id);
   if (openingQty > 0) {
     const value = Math.round(openingQty * openingCost);
     tx.stock({ business, product: id, date, type: 'opening', qty: openingQty, unitCost: openingCost, value, refType: 'product', refId: id, reason: 'Opening stock' });
@@ -288,6 +293,7 @@ export async function updateProduct(ctx: Ctx) {
     tx.run('UPDATE products SET unit_grams = NULL, pack_name = NULL, pack_units = NULL, quick_qty = NULL WHERE id = ?', p.id);
   }
   else if (w) {
+    if (p.wholesale && b.wholesale === undefined) throw bad('This product is sold wholesale (whole units only): untick "Wholesale price" to sell it by weight');
     // Switching a product with stock to "sold by weight": say what that stock is counted in. Stock kept in
     // packs (49 bags) becomes selling units (4,900 nus-rodol) at a cost per unit divided the same way —
     // the same goods and the same value, recorded in the stock history (no money moves).
@@ -305,6 +311,13 @@ export async function updateProduct(ctx: Ctx) {
       }
     }
     tx.run('UPDATE products SET unit = ?, unit_grams = ?, pack_name = ?, pack_units = ?, quick_qty = ? WHERE id = ?', w.unit, w.unit_grams, w.pack_name, w.pack_units, w.quick_qty, p.id);
+  }
+  // Wholesale (whole units only) and sold by weight do not go together.
+  if (b.wholesale !== undefined && p.kind === 'item') {
+    const wholesale = bool(b.wholesale);
+    const weighted = w === null ? false : w ? true : p.unit_grams > 0;
+    if (wholesale && weighted) throw bad('A wholesale product is sold in whole units: untick "Sold by weight" first');
+    tx.run('UPDATE products SET wholesale = ? WHERE id = ?', wholesale ? 1 : 0, p.id);
   }
   if (price !== p.sale_price) {
     tx.run('INSERT INTO price_changes (id, product_id, old_price, new_price, reason, changed_by, changed_at) VALUES (?,?,?,?,?,?,?)',

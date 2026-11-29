@@ -1283,6 +1283,52 @@ try {
     assert.equal((await owner.call('POST', '/customers/bulk', { business: 'store', rows: [{ name: 'Bad slsh', owesSlsh: '12.5' }] })).status, 400);
   });
 
+  await step('wholesale (whole units only) and discounts on lines and on the sale, shown on the receipt', async () => {
+    const todayClosing = (await owner.get('/closing?business=store')).find((c) => c.entry_date === today && !c.reopened_at);
+    if (todayClosing) await owner.post(`/closing/${todayClosing.id}/reopen`, { reason: 'Wholesale' });
+    // A wholesale product: whole haaf only.
+    const ws = (await owner.post('/products', { business: 'store', name: 'Bariis haaf (wholesale)', kind: 'item', unit: 'haaf', wholesale: true, salePrice: 3000, openingQty: 10, openingCost: 2500 })).id;
+    assert.equal((await owner.get('/products?business=store')).find((x) => x.id === ws).wholesale, 1);
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'WS weighted', kind: 'item', wholesale: true, weight: { unit: 'nus-rodol', grams: 250, packKg: 25 } })).status, 400, 'not wholesale and by weight');
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'WS half', kind: 'item', unit: 'sack', wholesale: true, salePrice: 100, openingQty: 2.5 })).status, 400, 'whole stock');
+    for (const q of [1.5, 0.5, 2.25]) assert.equal((await owner.call('POST', '/sales', { business: 'store', items: [{ product: ws, qty: q }], payments: [{ method: 'cash', amount: Math.round(q * 3000) }] })).status, 400, `wholesale ${q} refused`);
+    const s1 = (await owner.post('/sales', { business: 'store', items: [{ product: ws, qty: 2 }], payments: [{ method: 'cash', amount: 6000 }] })).id;
+    const r1 = await owner.get(`/sales/${s1}`);
+    assert.deepEqual([r1.total, r1.items[0].mode, r1.items[0].qty], [6000, 'wholesale', 2]);
+    assert.equal((await owner.call('POST', `/sales/${s1}/return`, { items: [{ saleItem: r1.items[0].id, qty: 0.5 }], refundMethod: 'cash', reason: 'x' })).status, 400, 'wholesale returns whole too');
+    assert.equal((await owner.call('PATCH', `/products/${ws}`, { weight: { unit: 'nus-rodol', grams: 250, packKg: 25 } })).status, 400, 'untick wholesale before selling by weight');
+    // A product sold by weight becomes wholesale: back to whole haaf (stock and price per haaf), same value.
+    const rw = (await owner.post('/products', { business: 'store', name: 'Rice to wholesale', kind: 'item', weight: { unit: 'nus-rodol', grams: 250, packName: 'haaf', packKg: 25, quick: [1, 2, 3, 4] }, openingPacks: 3, packCost: 2500, salePrice: 30 })).id;
+    let p = (await owner.get('/products?business=store')).find((x) => x.id === rw);
+    assert.deepEqual([p.stock_qty, p.unit, p.pack_units], [300, 'nus-rodol', 100]);
+    // Retail: 1 haaf (= 100 nus-rodol, the default at the till), 1 nus-rodol, 4x4 = 16.
+    const sr = (await owner.post('/sales', { business: 'store', items: [{ product: rw, qty: 100 }, { product: rw, qty: 1 }, { product: rw, qty: 16 }], payments: [{ method: 'cash', amount: 3000 + 30 + 480 }] })).id;
+    assert.deepEqual((await owner.get(`/sales/${sr}`)).items.map((i) => [i.qty, i.mode, i.line_total]), [[100, 'retail', 3000], [1, 'retail', 30], [16, 'retail', 480]]);
+    await owner.call('PATCH', `/products/${rw}`, { wholesale: true, weight: null, stockBack: 'packs', unit: 'haaf', salePrice: 3000 }).then((r) => assert.equal(r.status, 200, JSON.stringify(r.data)));
+    p = (await owner.get('/products?business=store')).find((x) => x.id === rw);
+    assert.deepEqual([p.wholesale, p.unit, p.unit_grams, Math.round(p.stock_qty * 1000) / 1000, p.sale_price], [1, 'haaf', null, 1.83, 3000]);
+    // Discounts: 10% on a line, $2.50 off another, 5% off the sale; the books, profit and returns use what was paid.
+    const before = (await owner.get(`/tracking/profit?business=store&from=${today}&to=${today}`)).totals;
+    const body = { business: 'store', items: [{ product: ws, qty: 1, discountPct: 10 }, { product: rice, qty: 1, discount: 250 }], discountPct: 5 };
+    // ws: 3000 − 300 = 2700; rice 2500 − 250 = 2250; subtotal 4950; 5% = 248 (rounded); total 4702.
+    const s2 = (await owner.post('/sales', { ...body, payments: [{ method: 'cash', amount: 4702 }] })).id;
+    const r2 = await owner.get(`/sales/${s2}`);
+    assert.deepEqual([r2.subtotal, r2.discount, r2.discount_pct, r2.total, r2.credit_amount], [4950, 248, 5, 4702, 0]);
+    assert.deepEqual(r2.items.map((i) => [i.line_total, i.discount, i.discount_pct, i.mode]), [[2700, 300, 10, 'wholesale'], [2250, 250, null, 'retail']]);
+    const after = (await owner.get(`/tracking/profit?business=store&from=${today}&to=${today}`)).totals;
+    assert.equal(after.revenue - before.revenue, 4702, 'revenue = what was paid after discounts');
+    const ret = await owner.post(`/sales/${s2}/return`, { items: [{ saleItem: r2.items[1].id, qty: 1 }], refundMethod: 'cash', reason: 'Wrong rice' });
+    assert.equal((await owner.get(`/sales/${s2}`)).returned_amount, Math.round(2250 * 4702 / 4950), 'refund at the discounted price');
+    assert.ok(ret.id);
+    // Bad discounts are refused.
+    for (const [d, why] of [[{ items: [{ product: ws, qty: 1, discountPct: 150 }] }, 'over 100%'], [{ items: [{ product: ws, qty: 1, discount: 3001 }] }, 'more than the line'],
+      [{ items: [{ product: ws, qty: 1 }], discount: 3001 }, 'more than the sale'], [{ items: [{ product: ws, qty: 1 }], discountPct: -5 }, 'negative']]) {
+      const r = await owner.call('POST', '/sales', { business: 'store', payments: [], ...d });
+      assert.equal(r.status, 400, why);
+      assert.match(r.data.message, /iscount/, `${why}: ${r.data.message}`);
+    }
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.

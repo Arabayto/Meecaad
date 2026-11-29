@@ -340,3 +340,5 @@
 /* Phones: drop a less important column so what matters (both currencies) stays on screen. */
 .show-sm { display: none; }
 @media (max-width: 640px) { .hide-sm { display: none !important; } .show-sm { display: block; } }
+.choice-row { display: grid; gap: 8px; }
+@media (min-width: 720px) { .choice-row { grid-template-columns: 1fr 1fr; } }

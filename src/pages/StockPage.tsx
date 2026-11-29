@@ -157,6 +157,7 @@ export function StockPage({ view }: { view: CatalogView }) {
                     return (
                       <tr key={p.id} style={{ opacity: p.active ? 1 : 0.5 }}>
                         <td><strong>{p.name}</strong>{!p.active && <span className="small muted"> (hidden)</span>}{p.category && <div className="small muted">{p.category}</div>}
+                          {p.wholesale ? <div className="small muted">Wholesale · whole {p.unit} only</div> : null}
                           {isWeighted(p) && <div className="small muted">Sold by weight · 1 {p.unit} = {fmtWeight(p.unit_grams)}{packText(p) ? ` · ${packText(p)}` : ''}</div>}
                           {p.expiry_date && <div className="small" style={{ marginTop: 2 }}>{(() => {
                             const st = expiryState(p.expiry_date, today);
@@ -230,12 +231,13 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
     sku: product.sku ?? '', salePrice: product.sale_price !== undefined ? fromCents(product.sale_price) : '', trackStock: product.track_stock ?? (v.kind === 'menu' ? 0 : 1),
     reorderLevel: String(product.reorder_level ?? ''), openingQty: '', openingCost: '', priceReason: '', active: product.active ?? 1,
     expiryDate: product.expiry_date ?? '',
+    wholesale: Boolean(product.wholesale),
   });
   const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }));
   // Sold by weight (any product): the selling unit, the supplier's pack and the till's quick buttons.
   const [w, setW] = useState({
     on: isWeighted(product), unit: isWeighted(product) ? product.unit : 'nus-rodol', grams: String(product.unit_grams ?? 250),
-    packName: product.pack_name ?? 'bag', packKg: product.pack_units && product.unit_grams ? String(Math.round(product.pack_units * product.unit_grams) / 1000) : '25',
+    packName: product.pack_name ?? 'haaf', packKg: product.pack_units && product.unit_grams ? String(Math.round(product.pack_units * product.unit_grams) / 1000) : '25',
     quick: product.quick_qty ? String(product.quick_qty).split(',').join(', ') : '1, 2, 3, 4', packs: '', packCost: '', stockIs: '',
   });
   const setWv = (k: string, v: unknown) => setW((x) => ({ ...x, [k]: v }));
@@ -245,7 +247,7 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
   const wUnitCost = packUnits ? toCents(w.packCost) / packUnits : toCents(f.openingCost);
   const wUnits = packUnits ? (Number(w.packs) || 0) * packUnits : Number(f.openingQty) || 0;
   // An existing product with stock being switched to "sold by weight": what is that stock counted in?
-  const switching = !isNew && w.on && !isWeighted(product) && Boolean(product.track_stock) && Number(product.stock_qty) !== 0;
+  const switching = !isNew && w.on && !f.wholesale && !isWeighted(product) && Boolean(product.track_stock) && Number(product.stock_qty) !== 0;
   const prices = useLoad(() => (isNew ? Promise.resolve([]) : get(`/products/${product.id}/prices`)), [product.id]);
   const { run, busy } = useSubmit();
   const priceChanged = !isNew && toCents(f.salePrice) !== product.sale_price;
@@ -258,8 +260,11 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
       openingQty: Number(f.openingQty) || 0, openingCost: toCents(f.openingCost), priceReason: f.priceReason,
       ...(view === 'products' ? {
         expiryDate: f.expiryDate || null,
-        weight: w.on ? { unit: w.unit.trim(), grams, packName: w.packName.trim(), packKg: Number(w.packKg) > 0 ? Number(w.packKg) : null, quick: quickList } : (isWeighted(product) ? null : undefined),
-        ...(isNew && w.on && packUnits ? { openingPacks: Number(w.packs) || 0, packCost: toCents(w.packCost) } : {}),
+        wholesale: f.wholesale,
+        // Wholesale on a product sold by weight: back to whole packs (its stock too, same value).
+        ...(f.wholesale && isWeighted(product) ? { stockBack: 'packs' } : {}),
+        weight: w.on && !f.wholesale ? { unit: w.unit.trim(), grams, packName: w.packName.trim(), packKg: Number(w.packKg) > 0 ? Number(w.packKg) : null, quick: quickList } : (isWeighted(product) ? null : undefined),
+        ...(isNew && w.on && !f.wholesale && packUnits ? { openingPacks: Number(w.packs) || 0, packCost: toCents(w.packCost) } : {}),
         ...(switching ? { stockIs: w.stockIs } : {}),
       } : {}),
     };
@@ -280,13 +285,36 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
   return (
     <Modal open onClose={onClose} title={isNew ? v.add : `Edit ${product.name}`} width="md"
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy || !f.name.trim() || (w.on && (!w.unit.trim() || !(grams > 0) || !quickList.length)) || (switching && !w.stockIs)} onClick={save}>Save</button></>}>
+        <button type="button" className="btn btn-primary" disabled={busy || !f.name.trim() || (w.on && !f.wholesale && (!w.unit.trim() || !(grams > 0) || !quickList.length)) || (switching && !w.stockIs) || (f.wholesale && !f.unit.trim())} onClick={save}>Save</button></>}>
       {simple ? (
       <div className="form-stack">
         <Field label="Product name"><input className="form-input" value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus placeholder="e.g. Rice 25kg" /></Field>
-        <label className="choice"><input type="checkbox" checked={w.on} onChange={(e) => setWv('on', e.target.checked)} />
-          <span><strong>Sold by weight</strong><span className="small muted"> — rice, sugar, flour, dates, lentils, xalwad… bought by the bag, sold in small units</span></span></label>
-        {w.on && (
+        <div className="choice-row">
+          <label className="choice"><input type="checkbox" checked={w.on && !f.wholesale} onChange={(e) => { setWv('on', e.target.checked); if (e.target.checked) set('wholesale', false); }} />
+            <span><strong>Sold by weight</strong><span className="small muted"> — rice, sugar, flour, dates, lentils, xalwad… bought by the bag, sold in small units</span></span></label>
+          <label className="choice"><input type="checkbox" checked={f.wholesale} onChange={(e) => {
+            const on = e.target.checked;
+            set('wholesale', on);
+            if (on) {
+              setWv('on', false);
+              // From selling by weight to whole packs: the unit becomes the pack, the price the pack price.
+              if (isWeighted(product) && product.pack_units > 0) setF((x) => ({ ...x, wholesale: true, unit: product.pack_name || 'haaf', salePrice: fromCents(Math.round(product.sale_price * product.pack_units)) }));
+              else if (['pcs', 'nus-rodol', 'kg'].includes(f.unit)) set('unit', 'haaf');
+            }
+          }} />
+            <span><strong>Wholesale price</strong><span className="small muted"> — sold only in whole units: a full haaf, sack or kartoon (1, 2, 3 …). Never split.</span></span></label>
+        </div>
+        {f.wholesale && (
+          <div className="weight-box form-stack">
+            <Field label="Whole unit it is sold in"><input className="form-input" value={f.unit} onChange={(e) => set('unit', e.target.value)} placeholder="haaf" /></Field>
+            <div className="weight-presets">
+              {['haaf', 'sack', 'kartoon', 'bag', 'box', 'pcs'].map((u) => <button key={u} type="button" className={`btn btn-ghost btn-xs ${f.unit === u ? 'on' : ''}`} onClick={() => set('unit', u)}>{u}</button>)}
+            </div>
+            <div className="mc-note">Sold only as whole {f.unit || 'units'}: 1, 2, 3 … No nus-nus, rubuc, nus-rodol, half {f.unit || 'units'} or decimals at the till.
+              {isWeighted(product) && product.pack_units > 0 && <> It is sold by weight now: its stock becomes {num(Number(product.stock_qty) / product.pack_units)} {product.pack_name}s and the price is per {product.pack_name}.</>}</div>
+          </div>
+        )}
+        {w.on && !f.wholesale && (
           <div className="weight-box form-stack">
             <div className="form-row">
               <Field label="Selling unit"><input className="form-input" value={w.unit} onChange={(e) => setWv('unit', e.target.value)} placeholder="nus-rodol" /></Field>
@@ -318,7 +346,7 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
             <div className="mc-note">The selling price below is now <strong>per {w.unit || 'unit'}</strong>{toCents(f.salePrice) ? ` (it was ${money(product.sale_price)} per ${product.unit})` : ''} — change it if needed.</div>
           </div>
         )}
-        {isNew && w.on && packUnits > 0 ? (
+        {isNew && w.on && !f.wholesale && packUnits > 0 ? (
           <>
             <div className="form-row">
               <Field label={`Cost of one ${w.packName || 'pack'} (what you paid)`}><MoneyInput value={w.packCost} onChange={(v) => setWv('packCost', v)} /></Field>
@@ -329,15 +357,15 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
         ) : isNew ? (
           <>
             <div className="form-row">
-              <Field label={w.on ? `Cost price per ${w.unit || 'unit'}` : 'Cost price (what you paid, each)'}><MoneyInput value={f.openingCost} onChange={(v) => set('openingCost', v)} /></Field>
-              <Field label={w.on ? `Selling price per ${w.unit || 'unit'}` : 'Selling price (each)'}><MoneyInput value={f.salePrice} onChange={(v) => set('salePrice', v)} /></Field>
+              <Field label={f.wholesale ? `Cost price per ${f.unit || 'unit'}` : w.on ? `Cost price per ${w.unit || 'unit'}` : 'Cost price (what you paid, each)'}><MoneyInput value={f.openingCost} onChange={(v) => set('openingCost', v)} /></Field>
+              <Field label={f.wholesale ? `Wholesale price per ${f.unit || 'unit'}` : w.on ? `Selling price per ${w.unit || 'unit'}` : 'Selling price (each)'}><MoneyInput value={f.salePrice} onChange={(v) => set('salePrice', v)} /></Field>
             </div>
-            <Field label={w.on ? `${cap(w.unit || 'unit')}s in stock now` : 'Quantity in stock now'}><input className="form-input" inputMode="decimal" value={f.openingQty} onChange={(e) => set('openingQty', e.target.value)} placeholder="0" /></Field>
+            <Field label={f.wholesale ? `${cap(f.unit || 'unit')}s in stock now (whole)` : w.on ? `${cap(w.unit || 'unit')}s in stock now` : 'Quantity in stock now'}><input className="form-input" inputMode={f.wholesale ? 'numeric' : 'decimal'} value={f.openingQty} onChange={(e) => set('openingQty', f.wholesale ? e.target.value.replace(/[^0-9]/g, '') : e.target.value)} placeholder="0" /></Field>
           </>
         ) : (
-          <Field label={w.on ? `Selling price per ${w.unit || 'unit'}` : 'Selling price (each)'}><MoneyInput value={f.salePrice} onChange={(v) => set('salePrice', v)} /></Field>
+          <Field label={f.wholesale ? `Wholesale price per ${f.unit || 'unit'}` : w.on ? `Selling price per ${w.unit || 'unit'}` : 'Selling price (each)'}><MoneyInput value={f.salePrice} onChange={(v) => set('salePrice', v)} /></Field>
         )}
-        {isNew && w.on && grams > 0 && (wUnitCost > 0 || toCents(f.salePrice) > 0) && (
+        {isNew && w.on && !f.wholesale && grams > 0 && (wUnitCost > 0 || toCents(f.salePrice) > 0) && (
           <div className={toCents(f.salePrice) && toCents(f.salePrice) < wUnitCost ? 'mc-warn' : 'mc-note'}>
             {wUnitCost > 0 && <>Cost per {w.unit}: <strong>{money(Math.round(wUnitCost))}</strong>{packUnits ? <> ({money(toCents(w.packCost))} ÷ {num(packUnits)})</> : null}. </>}
             {toCents(f.salePrice) > 0 && <>Selling {money(toCents(f.salePrice))} per {w.unit} = {money(Math.round((toCents(f.salePrice) * 1000) / grams))} per kg. </>}
@@ -345,7 +373,7 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
             {wUnits > 0 && <>In stock: {num(wUnits)} {w.unit} ({fmtWeight(wUnits * grams)}).</>}
           </div>
         )}
-        {isNew && !w.on && toCents(f.salePrice) > 0 && toCents(f.openingCost) > 0 && (
+        {isNew && (!w.on || f.wholesale) && toCents(f.salePrice) > 0 && toCents(f.openingCost) > 0 && (
           <div className={toCents(f.salePrice) < toCents(f.openingCost) ? 'mc-warn' : 'mc-note'}>Profit per item {money(toCents(f.salePrice) - toCents(f.openingCost))}{toCents(f.salePrice) < toCents(f.openingCost) ? ' — selling below cost' : ''}</div>
         )}
         <Field label="Expiry date (optional)">
