@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Settings } from 'lucide-react';
+import { Settings, Trash2 } from 'lucide-react';
 import { get, patch, post } from '../api';
 import { useAuth } from '../contexts/AuthContext';
-import { PageHeader, useLoad, useSubmit } from '../components/ui';
+import { Field, PageHeader, useLoad, useSubmit } from '../components/ui';
+import { Modal } from '../components/Modal';
+import { clearPageCache } from '../api';
 
 /** Owner settings shared by all businesses: the payment methods (each business keeps its own balance per method). */
 export function SettingsPage() {
@@ -39,6 +41,41 @@ export function SettingsPage() {
         </div>
         <p className="small muted" style={{ marginTop: 8 }}>Each method is a separate money account in each business (e.g. Store Zaad and Fuel Station Zaad are different balances). Methods are never deleted, only turned off.</p>
       </div>
+      <CleanStart />
+    </div>
+  );
+}
+
+/**
+ * One-time clean start (owner): removes all test activity in every business before real use —
+ * the same statements as scripts/wipe-test-data.sql. Once done it is gone for good.
+ */
+function CleanStart() {
+  const status = useLoad(() => get('/admin/clean-start'), []);
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const [word, setWord] = useState('');
+  const { run, busy } = useSubmit();
+  if (!status.data?.available) return null;
+  const go = async () => {
+    const r = await run(() => post('/admin/clean-start', { password, confirm: word }), 'Clean start done');
+    if (r) { clearPageCache(); window.location.reload(); }
+  };
+  return (
+    <div className="panel" style={{ borderColor: '#fecaca' }}>
+      <div className="panel__header"><div><p>Before real use — one time only</p><h2>Clean start</h2></div>
+        <button type="button" className="btn btn-danger" onClick={() => setOpen(true)}><Trash2 size={16} /> Delete all test data</button></div>
+      <p className="small muted" style={{ margin: 0 }}>Clears every test sale, product, stock movement, purchase, expense, customer, supplier, closing and loss in all three businesses, so Reports and Profit Tracking start from zero. Users, roles, payment methods, settings and expense categories stay. After it is used this button disappears for good.</p>
+      <Modal open={open} onClose={() => !busy && setOpen(false)} title="Delete all test data?" width="sm"
+        footer={<><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+          <button type="button" className="btn btn-danger" disabled={busy || !password || word.trim().toUpperCase() !== 'DELETE'} onClick={go}><Trash2 size={15} /> {busy ? 'Deleting…' : 'Delete everything'}</button></>}>
+        <div className="form-stack">
+          <div className="mc-warn"><strong>This cannot be undone.</strong> In the store, restaurant and fuel station it removes: products and stock (with the test losses and damage), sales, returns, orders, purchases, expenses, debt payments, customers, suppliers, the books and every report figure, daily and shift closings, month locks, fuel shifts, sales, inventory and tanks, and the activity log.</div>
+          <div className="mc-note">Kept: users and their roles, payment methods, settings (shift times, rate), expense categories, restaurant tables. Nobody is signed out. Sale numbers start again at #1.</div>
+          <Field label="Your password"><input className="form-input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus /></Field>
+          <Field label="Type DELETE to confirm"><input className="form-input" value={word} onChange={(e) => setWord(e.target.value)} /></Field>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -206,6 +206,8 @@ npx wrangler d1 execute meecaad --remote --file=scripts/wipe-test-data.sql
 
 The first command shows the database's current restore point (in case it is ever needed). The script is tested end to end in `npm test` (the last group).
 
+**Without the Cloudflare dashboard:** Owner Admin → Settings → **Clean start → Delete all test data** runs the very same statements (embedded from the script at build time) in one transaction, after the owner's password and typing DELETE. It works once: afterwards the card disappears and the server refuses it, so real data can never be wiped this way.
+
 ## Backup and recovery
 
 - **Point-in-time recovery (built into D1):** D1 Time Travel keeps 7 days of history on the free plan and 30 days on Workers Paid ($5/month).

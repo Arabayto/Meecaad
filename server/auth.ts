@@ -25,7 +25,7 @@ export async function hashPassword(password: string) {
   return `pbkdf2$${ITERATIONS}$${b64(salt)}$${b64(await pbkdf2(password, salt, ITERATIONS))}`;
 }
 
-async function verifyPassword(password: string, stored: string) {
+export async function verifyPassword(password: string, stored: string) {
   const [, iter, salt, hash] = stored.split('$');
   const actual = new Uint8Array(await pbkdf2(password, unb64(salt), Number(iter)));
   const expected = unb64(hash);

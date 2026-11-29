@@ -5,3 +5,4 @@ backups
 *.log
 .dev.vars
 server/migrations.generated.ts
+server/wipe.generated.ts

@@ -10,6 +10,7 @@ import * as rep from '../../server/reports';
 import * as rest from '../../server/restaurant';
 import * as track from '../../server/tracking';
 import * as storeSales from '../../server/storeSales';
+import * as cleanStart from '../../server/cleanStart';
 import * as shifts from '../../server/shifts';
 import * as fuelShifts from '../../server/fuelShifts';
 import * as fuelItems from '../../server/fuelItems';
@@ -23,6 +24,8 @@ const routes: [string, string, Handler, Perm | ''][] = [
   ['GET', '/bootstrap', bootstrap, ''],
   ['POST', '/auth/password', auth.changeOwnPassword, ''],
   ['GET', '/users', auth.listUsers, 'users'],
+  ['GET', '/admin/clean-start', cleanStart.status, 'users'],
+  ['POST', '/admin/clean-start', cleanStart.run, 'users'],
   ['POST', '/users', auth.createUser, 'users'],
   ['PATCH', '/users/:id', auth.updateUser, 'users'],
   ['POST', '/users/:id/signout', auth.signOutUser, 'users'],

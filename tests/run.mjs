@@ -1162,6 +1162,31 @@ try {
     assert.throws(() => sql('DELETE FROM journal_entries'), 'the journal is append-only again');
     assert.equal((await owner.get('/customers?business=store')).length, 0);
     assert.equal((await owner.get('/expense-categories?business=store')).length > 0, true, 'expense categories kept');
+    // The same clean start from the app (Owner Admin → Settings), for an owner without the Cloudflare dashboard. Once only.
+    const usersBefore = count('users');
+    assert.equal((await owner.get('/admin/clean-start')).available, true);
+    const mgr = client(); await mgr.post('/auth/login', { username: 'restman', password: 'rest-man-1' });
+    assert.equal((await mgr.call('POST', '/admin/clean-start', { password: 'rest-man-1', confirm: 'DELETE' })).status, 403, 'owner only');
+    assert.equal((await owner.call('POST', '/admin/clean-start', { password: 'Meec-test-41', confirm: 'delet' })).status, 400, 'must type DELETE');
+    assert.equal((await owner.call('POST', '/admin/clean-start', { password: 'wrong-pass-1', confirm: 'DELETE' })).status, 400, 'password checked');
+    assert.equal(count('sales'), 1, 'nothing cleared by a refused try');
+    await owner.post('/admin/clean-start', { password: 'Meec-test-41', confirm: 'DELETE' });
+    // The app keeps working right after it (checked through the app first; the database is read directly last).
+    assert.equal((await owner.get('/products?business=store')).length, 0, 'no products left');
+    assert.equal((await owner.get('/sales/records?business=store')).rows.length, 0, 'no sales left');
+    assert.equal((await owner.get('/admin/clean-start')).available, false, 'the button is gone');
+    assert.equal((await owner.call('POST', '/admin/clean-start', { password: 'Meec-test-41', confirm: 'DELETE' })).status, 409, 'never a second time');
+    const again = (await owner.post('/products', { business: 'store', name: 'Real product', kind: 'item', salePrice: 100, openingQty: 1, openingCost: 50 })).id;
+    const realSale = await owner.post('/sales', { business: 'store', items: [{ product: again, qty: 1 }], payments: [{ method: 'cash', amount: 100 }] });
+    assert.equal((await owner.get(`/sales/${realSale.id}`)).number, 1, 'real sales start at #1');
+    assert.equal((await owner.get(`/tracking/profit?business=store&from=${today}&to=${today}`)).totals.profit, 50, 'profit: only the real sale');
+    await stopServer();
+    for (const t of ['sale_return_items', 'sale_returns', 'open_orders', 'purchases', 'expenses', 'money_movements', 'daily_closings', 'shift_closings', 'duty_sales', 'fuel_items', 'customers', 'suppliers'])
+      assert.equal(count(t), 0, `${t} cleared from the app`);
+    assert.equal(count('users'), usersBefore, 'users kept');
+    assert.deepEqual(sql("SELECT action FROM audit_log WHERE action = 'clean_start'").length, 1, 'the activity log starts with the clean start');
+    assert.ok(sql("SELECT name FROM sqlite_master WHERE type = 'trigger'").map((r) => r.name).includes('journal_lines_no_delete'), 'append-only again');
+    assert.throws(() => sql('DELETE FROM journal_entries'), 'the journal refuses deletes again');
   });
 
   console.log(`\n${passed} test groups passed`);
