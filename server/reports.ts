@@ -292,6 +292,22 @@ export async function businessReport(ctx: Ctx) {
     first<any>(ctx.db, `SELECT COALESCE(ROUND(SUM(si.qty - si.returned_qty), 3), 0) AS qty FROM sale_items si JOIN sales s ON s.id = si.sale_id
       WHERE s.business_id = ? AND s.entry_date BETWEEN ? AND ? AND s.status = 'completed'`, business, from, to),
   ]);
+  // Expiry (as of today, whatever the period): stock on the shelf that is expired or expires within 90 days.
+  const t0 = today();
+  const [expiringRows, undated] = await Promise.all([
+    all<any>(ctx.db, `SELECT id, name, unit, stock_qty, expiry_date, ROUND(stock_qty * avg_cost) AS value, ROUND(stock_qty * sale_price) AS retail FROM products
+      WHERE business_id = ? AND active = 1 AND deleted_at IS NULL AND track_stock = 1 AND stock_qty > 0 AND expiry_date IS NOT NULL AND expiry_date <= ?
+      ORDER BY expiry_date, name LIMIT 100`, business, addDays(t0, 90)),
+    first<any>(ctx.db, `SELECT COUNT(*) AS n FROM products WHERE business_id = ? AND active = 1 AND deleted_at IS NULL AND track_stock = 1 AND stock_qty > 0 AND expiry_date IS NULL`, business),
+  ]);
+  const bucket = (from: number, to: number) => {
+    const list = expiringRows.filter((x) => { const dd = Math.round((Date.parse(x.expiry_date) - Date.parse(t0)) / 86_400_000); return dd >= from && dd <= to; });
+    return { count: list.length, value: list.reduce((v, x) => v + x.value, 0) };
+  };
+  const expiry = {
+    today: t0, items: expiringRows.map((x) => ({ ...x, days: Math.round((Date.parse(x.expiry_date) - Date.parse(t0)) / 86_400_000) })),
+    expired: bucket(-100000, -1), within30: bucket(0, 30), within60: bucket(31, 60), within90: bucket(61, 90), undated: undated?.n ?? 0,
+  };
   const [owedTotal, debtTotal] = await Promise.all([
     first<any>(ctx.db, `SELECT COALESCE(SUM(balance), 0) AS total, COUNT(*) AS count FROM account_balances WHERE business_id = ? AND account = 'receivable' AND balance > 0`, business),
     first<any>(ctx.db, `SELECT COALESCE(-SUM(balance), 0) AS total, COUNT(*) AS count FROM account_balances WHERE business_id = ? AND account = 'payable' AND balance < 0`, business),
@@ -300,7 +316,7 @@ export async function businessReport(ctx: Ctx) {
     business, from, to, previous: { from: pFrom, to: pTo, profit: prevProfit[business], sales: prevStats },
     profit: profit[business], sales: { ...stats, items: itemsSold?.qty ?? 0 }, products, slow, low, stock, cashiers, methods, expenses, daily,
     customers, debtors: { total: owedTotal?.total ?? 0, count: owedTotal?.count ?? 0, top: debtors },
-    suppliers: { total: debtTotal?.total ?? 0, count: debtTotal?.count ?? 0, top: owed }, purchases, credit,
+    suppliers: { total: debtTotal?.total ?? 0, count: debtTotal?.count ?? 0, top: owed }, purchases, credit, expiry,
   };
 }
 

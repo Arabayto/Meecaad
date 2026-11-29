@@ -1099,6 +1099,11 @@ try {
     await owner.ok('PATCH', `/products/${milk}`, { expiryDate: dayN(7) });
     let al = (await owner.get('/dashboard?business=store')).alerts.map((a) => a.title);
     assert.ok(al.includes('Expired: E old yogurt') && al.includes('Expires in 7 days: E milk'), 'expiry alerts');
+    const ex = (await owner.get(`/reports/business?business=store&from=${today}&to=${today}`)).expiry;
+    const yog = ex.items.find((x) => x.name === 'E old yogurt'), mk = ex.items.find((x) => x.name === 'E milk');
+    assert.deepEqual([yog.days, yog.value, mk.days, mk.value], [-2, 150, 7, Math.round(6 * (await getP(milk)).avg_cost)], 'expiry report: days left and value at cost');
+    assert.ok(ex.expired.count >= 1 && ex.expired.value >= 150 && ex.within30.count >= 1, 'expired / within 30 days buckets');
+    assert.ok(ex.items.every((x, i) => i === 0 || ex.items[i - 1].expiry_date <= x.expiry_date), 'soonest first');
     await owner.ok('PATCH', `/products/${milk}`, { expiryDate: null });
     assert.equal((await getP(milk)).expiry_date, null, 'date cleared');
     const bulkE = await owner.post('/products/bulk', { business: 'store', rows: [{ name: 'E dates box', cost: 300, price: 450, qty: 4, expiry: dayN(20) }] });

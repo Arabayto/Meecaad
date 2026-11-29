@@ -75,6 +75,8 @@ function Report({ d }: { d: any }) {
         <Kpi label="Customers owe" value={money(d.debtors.total)} sub={`${d.debtors.count} customers`} tone={d.debtors.total > 0 ? undefined : 'green'} />
         <Kpi label="Owed to suppliers" value={money(d.suppliers.total)} sub={`${d.suppliers.count} suppliers`} />
         <Kpi label="Stock value (at cost)" value={money(d.stock.value)} sub={`${d.stock.items} products · ${d.low.length} low or out`} tone={d.low.length ? 'red' : undefined} />
+        <Kpi label="Expiring stock (at cost)" value={money(d.expiry.expired.value + d.expiry.within30.value)} tone={d.expiry.expired.count ? 'red' : undefined}
+          sub={`${d.expiry.expired.count} expired · ${d.expiry.within30.count} within 30 days`} />
         <Kpi label="Returns & cancellations" value={money(s.returned + s.cancelled_total)} now={s.returned + s.cancelled_total} before={ps.returned + ps.cancelled_total} lowerIsBetter sub={`${s.returns} returns · ${s.cancelled} cancelled`} />
       </section>
 
@@ -149,6 +151,35 @@ function Report({ d }: { d: any }) {
           </div>
         </Panel>
       </div>
+
+      <Panel kicker={`Expiry · as of ${d.expiry.today}`} title="Expired and expiring stock — check the shelf" wide>
+        <div className="expiry-buckets">
+          {[['Expired', d.expiry.expired, 'red'], ['Within 30 days', d.expiry.within30, 'yellow'], ['31–60 days', d.expiry.within60, 'neutral'], ['61–90 days', d.expiry.within90, 'neutral']].map(([label, b, tone]: any) => (
+            <div key={label} className={`expiry-bucket expiry-bucket--${tone}`}><span>{label}</span><strong>{b.count}</strong><small>{money(b.value)} at cost</small></div>
+          ))}
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Product</th><th>Expiry</th><th className="num">In stock</th><th className="num">Value at cost</th><th className="num">At selling price</th><th></th></tr></thead>
+            <tbody>
+              {d.expiry.items.map((x: any) => (
+                <tr key={x.id}>
+                  <td><strong>{x.name}</strong></td>
+                  <td className="small">{x.expiry_date}</td>
+                  <td className="num">{num(x.stock_qty)} {x.unit}</td>
+                  <td className="num">{money(x.value)}</td>
+                  <td className="num">{money(x.retail)}</td>
+                  <td>{x.days < 0 ? <StatusBadge label={`Expired ${-x.days} day${x.days === -1 ? '' : 's'} ago`} tone="red" />
+                    : x.days === 0 ? <StatusBadge label="Expires today" tone="red" />
+                    : <StatusBadge label={`${x.days} day${x.days === 1 ? '' : 's'} left`} tone={x.days <= 30 ? 'yellow' : 'neutral'} />}</td>
+                </tr>
+              ))}
+              {!d.expiry.items.length && <tr><td colSpan={6} className="muted">Nothing on the shelf expires in the next 90 days.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        {d.expiry.undated > 0 && <p className="small muted" style={{ margin: '8px 0 0' }}>{d.expiry.undated} product{d.expiry.undated === 1 ? '' : 's'} in stock {d.expiry.undated === 1 ? 'has' : 'have'} no expiry date — add it with Edit in Products &amp; Stock to be warned in time.</p>}
+      </Panel>
 
       <div className="grid-2">
         <Panel kicker="Sales" title="How customers paid">
