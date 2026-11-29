@@ -13,9 +13,8 @@
 --
 -- The journal and the audit log are append-only (triggers refuse deletes). For this one-time
 -- reset the triggers are dropped, the rows deleted, and the triggers created again exactly as in
--- migrations/0001_init.sql.
-
-PRAGMA defer_foreign_keys = true;
+-- migrations/0001_init.sql. Rows are deleted children first, so it also runs in the D1 console
+-- (dashboard) with foreign keys on.
 
 DROP TRIGGER IF EXISTS journal_entries_no_update;
 DROP TRIGGER IF EXISTS journal_entries_no_delete;
@@ -53,6 +52,9 @@ DELETE FROM shift_closing_lines;
 DELETE FROM shift_closings;
 DELETE FROM period_locks;
 
+-- Stock history first (it points at products and fuel tanks)
+DELETE FROM stock_movements;
+
 -- Fuel station
 DELETE FROM duty_sales;
 DELETE FROM duty_shifts;
@@ -67,8 +69,7 @@ DELETE FROM fuel_items;
 DELETE FROM fuel_pumps;
 DELETE FROM fuel_tanks;
 
--- Stock and products
-DELETE FROM stock_movements;
+-- Products
 DELETE FROM price_changes;
 DELETE FROM product_images;
 DELETE FROM products;
