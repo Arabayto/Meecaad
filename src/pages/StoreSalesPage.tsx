@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, Calendar, Check, CreditCard, DollarSign, Eye, Filter, Package, Plus, PlusCircle, Printer, RotateCcw, Search, ShoppingCart, Trash2, X,
 } from 'lucide-react';
-import { get, money, num, post } from '../api';
+import { get, money, num, patch, post } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Modal } from '../components/Modal';
@@ -248,7 +248,9 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
   const [method, setMethod] = useState(activeMethods[0]?.id ?? 'cash');
   const [debt, setDebt] = useState(false);
   const quickRef = useRef<HTMLInputElement>(null);
-  const [setup, setSetup] = useState<any>(null);   // a product opened from the sale to set "sold by weight"
+  const [setup, setSetup] = useState<any>(null);   // a product opened from the sale to change its weight settings
+  const [converted, setConverted] = useState<Record<string, { kg: number; units: number; price: number; packPrice: number; unit: string }>>({});
+  const [converting, setConverting] = useState('');
   const { can } = useAuth();
   const { run, busy } = useSubmit();
   const { run: runCust, busy: addingCust } = useSubmit();
@@ -307,6 +309,41 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
   };
 
   // Keyboard: Ctrl+Enter or F9 completes; Ctrl+Delete removes the last item.
+  /** Fresh product data into the list and the open sale (after its settings changed). */
+  const refreshProducts = async (qtyFor?: Record<string, number>) => {
+    const fresh = await get('/products', { business });
+    products.setData(fresh);
+    setCart((c) => c.map((l) => ({ ...l, product: fresh.find((p: any) => p.id === l.product.id) ?? l.product, qty: qtyFor?.[l.product.id] ?? l.qty })));
+  };
+  /**
+   * One tap: sell this product by weight — 1 nus-rodol = 250 g, the bag from the name ("Rice 50kg") or 25 kg,
+   * stock turned from bags into nus-rodol and the price per nus-rodol from the bag price. Undo or Change after.
+   */
+  const sellByWeight = async (p: any) => {
+    const kg = Number(String(p.name).match(/(\d+(?:[.,]\d+)?)\s*(?:kg|kilo)/i)?.[1]?.replace(',', '.')) || 25;
+    const units = (kg * 1000) / 250;
+    const price = Math.max(1, Math.round(p.sale_price / units));
+    setConverting(p.id);
+    try {
+      await patch(`/products/${p.id}`, {
+        weight: { unit: 'nus-rodol', grams: 250, packName: 'bag', packKg: kg, quick: [1, 2, 3, 4] },
+        ...(p.track_stock && p.stock_qty !== 0 ? { stockIs: 'packs' } : {}), salePrice: price, priceReason: 'Now sold by weight (price per nus-rodol)',
+      });
+      setConverted((c) => ({ ...c, [p.id]: { kg, units, price, packPrice: p.sale_price, unit: p.unit } }));
+      await refreshProducts({ [p.id]: 1 });
+    } catch (e: any) { addToast('error', e.message, 5000); }
+    setConverting(''); quickRef.current?.focus();
+  };
+  const undoWeight = async (p: any) => {
+    const c = converted[p.id];
+    setConverting(p.id);
+    try {
+      await patch(`/products/${p.id}`, { weight: null, stockBack: 'packs', unit: c?.unit, salePrice: c?.packPrice ?? Math.round(p.sale_price * (p.pack_units || 1)), priceReason: 'Back to selling by the bag' });
+      setConverted((x) => { const n = { ...x }; delete n[p.id]; return n; });
+      await refreshProducts({ [p.id]: 1 });
+    } catch (e: any) { addToast('error', e.message, 5000); }
+    setConverting('');
+  };
   const clear = () => {
     setCart([]); setCustomer(null); setCustText(''); setDebt(false); setQuick(''); setMethod(activeMethods[0]?.id ?? 'cash');
     quickRef.current?.focus();
@@ -396,7 +433,16 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
                         <tr key={l.product.id}>
                           <td>{l.product.name}{l.product.track_stock ? <div className="small ph-muted">{isWeighted(l.product) ? qtyText(l.product, l.product.stock_qty) : num(l.product.stock_qty)} in stock</div> : null}
                             {['expired', 'soon'].includes(expiryState(l.product.expiry_date, today) ?? '') && <span className={`ph-badge ${expiryState(l.product.expiry_date, today) === 'expired' ? 'ph-badge--danger' : 'ph-badge--warning'}`} style={{ marginTop: 4 }}>{expiryText(l.product.expiry_date, today)}</span>}
-                            {!isWeighted(l.product) && can('catalog') && <button type="button" className="ph-weight-link" onClick={() => setSetup(l.product)}>Sell by weight…</button>}</td>
+                            {!isWeighted(l.product) && can('catalog') && l.product.track_stock ? (
+                              <button type="button" className="ph-weight-btn" disabled={converting === l.product.id} onClick={() => sellByWeight(l.product)}>⚖ {converting === l.product.id ? 'Changing…' : 'Sell by weight'}</button>
+                            ) : null}
+                            {converted[l.product.id] && isWeighted(l.product) && (
+                              <div className="ph-weight-done">
+                                Sold by weight now: 1 bag ({num(converted[l.product.id].kg)} kg) = {num(converted[l.product.id].units)} nus-rodol, {money(converted[l.product.id].price)} each.{' '}
+                                <button type="button" className="ph-weight-link" style={{ display: 'inline' }} onClick={() => setSetup(l.product)}>Change</button>{' · '}
+                                <button type="button" className="ph-weight-link" style={{ display: 'inline' }} disabled={converting === l.product.id} onClick={() => undoWeight(l.product)}>Undo</button>
+                              </div>
+                            )}</td>
                           <td className="ph-cart-unit"><span className="ph-badge ph-badge--unit">{isWeighted(l.product) ? qtyText(l.product, 1).replace(/^1 /, '') : l.product.unit}</span></td>
                           <td>
                             {isWeighted(l.product) ? (

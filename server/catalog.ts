@@ -274,7 +274,18 @@ export async function updateProduct(ctx: Ctx) {
   if (b.expiryDate !== undefined && p.kind === 'item') tx.run('UPDATE products SET expiry_date = ? WHERE id = ?', expiryDate(b.expiryDate), p.id);
   // Sold-by-weight settings: stock stays in selling units, so changing them changes no figure already saved.
   const w = p.kind === 'item' ? weightConfig(b.weight) : undefined;
-  if (w === null) tx.run('UPDATE products SET unit_grams = NULL, pack_name = NULL, pack_units = NULL, quick_qty = NULL WHERE id = ?', p.id);
+  if (w === null) {
+    // Back to selling whole packs: stock in selling units (4,300 nus-rodol) becomes packs again (43 bags), same value.
+    if (b.stockBack === 'packs' && p.unit_grams > 0 && p.pack_units > 0 && p.track_stock && p.stock_qty !== 0) {
+      const factor = p.pack_units;
+      tx.run('UPDATE products SET avg_cost = avg_cost * ?, unit = ? WHERE id = ?', factor, str(b.unit, 'Unit', { max: 20 }) ?? p.pack_name ?? 'pcs', p.id);
+      tx.stock({ business: p.business_id, product: p.id, date: today(), type: 'adjustment', qty: round3(p.stock_qty / factor - p.stock_qty), unitCost: p.avg_cost * factor, value: 0, refType: 'product', refId: p.id,
+        reason: `No longer sold by weight: ${round3(p.stock_qty)} ${p.unit} = ${round3(p.stock_qty / factor)} ${p.pack_name ?? 'packs'} (same goods, same value)` });
+    } else if (b.stockBack === 'packs' && p.unit_grams > 0 && p.pack_units > 0) {
+      tx.run('UPDATE products SET unit = ? WHERE id = ?', str(b.unit, 'Unit', { max: 20 }) ?? p.pack_name ?? 'pcs', p.id);
+    }
+    tx.run('UPDATE products SET unit_grams = NULL, pack_name = NULL, pack_units = NULL, quick_qty = NULL WHERE id = ?', p.id);
+  }
   else if (w) {
     // Switching a product with stock to "sold by weight": say what that stock is counted in. Stock kept in
     // packs (49 bags) becomes selling units (4,900 nus-rodol) at a cost per unit divided the same way —

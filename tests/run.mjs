@@ -1073,6 +1073,12 @@ try {
     assert.deepEqual([bg.stock_qty, bg.avg_cost, bg.stock_value, bg.unit, bg.sale_price], [400, 33, v0, 'nus-rodol', 40], '4 bags → 400 nus-rodol at $0.33, same value');
     const mv = (await owner.get('/stock/movements?business=store')).find((m) => m.product_id === bags && m.type === 'adjustment');
     assert.ok(mv && mv.qty === 396 && mv.value === 0 && /same goods/.test(mv.reason), 'recorded in the stock history, no money');
+    // Undo from the sale: back to whole bags, same value.
+    await owner.ok('PATCH', `/products/${bags}`, { weight: null, stockBack: 'packs', unit: 'bag', salePrice: 4000 });
+    const ub = (await owner.get('/products?business=store')).find((p) => p.id === bags);
+    assert.deepEqual([ub.stock_qty, ub.avg_cost, ub.stock_value, ub.unit, ub.unit_grams, ub.sale_price], [4, 3300, v0, 'bag', null, 4000], 'undo: 400 nus-rodol → 4 bags');
+    await owner.ok('PATCH', `/products/${bags}`, { weight: sw, stockIs: 'packs', salePrice: 40 });
+    assert.equal((await owner.get('/products?business=store')).find((p) => p.id === bags).stock_qty, 400, 'and again');
     const asIs = (await owner.post('/products', { business: 'store', name: 'W units', kind: 'item', salePrice: 40, openingQty: 300, openingCost: 33 })).id;
     await owner.ok('PATCH', `/products/${asIs}`, { weight: sw, stockIs: 'units' });
     const au = (await owner.get('/products?business=store')).find((p) => p.id === asIs);
