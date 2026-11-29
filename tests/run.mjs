@@ -24,10 +24,22 @@ if (await fetch(`${BASE}/auth/me`).then(() => true, () => false)) {
   console.error(`Port ${PORT} is already in use (a leftover test server?). Stop it and run again.`);
   process.exit(1);
 }
-const server = spawn('npx', ['wrangler', 'pages', 'dev', 'dist', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', persist], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1' } });
 let log = '';
-server.stdout.on('data', (d) => (log += d));
-server.stderr.on('data', (d) => (log += d));
+const startServer = () => {
+  const srv = spawn('npx', ['wrangler', 'pages', 'dev', 'dist', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', persist], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1' }, detached: true });
+  srv.stdout.on('data', (d) => (log += d));
+  srv.stderr.on('data', (d) => (log += d));
+  return srv;
+};
+let server = startServer();
+/** Stop the test server (its whole process group) and wait until the port is free. */
+async function stopServer() {
+  try { process.kill(-server.pid, 'SIGTERM'); } catch {}
+  for (let i = 0; i < 60; i++) {
+    if (!(await fetch(`${BASE}/auth/me`).then(() => true, () => false))) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
 
 async function waitUp() {
   for (let i = 0; i < 120; i++) {
@@ -1115,6 +1127,41 @@ try {
     assert.deepEqual(sql(`SELECT i.id FROM fuel_items i WHERE ABS(i.stock_qty - (SELECT COALESCE(SUM(qty), 0) FROM fuel_stock_log l WHERE l.item_id = i.id)) > 0.001`), [], 'fuel stock = its log');
     assert.ok(sql('SELECT COUNT(*) n FROM audit_log')[0].n > 20);
     assert.match(wrangler('d1', 'migrations', 'list', 'meecaad', '--local', '--persist-to', persist), /No migrations to apply/, 'auto-setup is recorded for wrangler');
+  });
+
+  await step('clean start: scripts/wipe-test-data.sql clears all activity, keeps the setup, the books start empty and stay append-only', async () => {
+    const count = (t) => sql(`SELECT COUNT(*) AS n FROM ${t}`)[0].n;
+    const kept = ['users', 'user_businesses', 'businesses', 'payment_methods', 'app_settings', 'expense_categories', 'restaurant_tables', 'exchange_rates'];
+    const before = Object.fromEntries(kept.map((t) => [t, count(t)]));
+    const wiped = ['journal_lines', 'journal_entries', 'account_balances', 'daily_totals', 'item_daily', 'sales_daily', 'sale_return_items', 'sale_returns', 'sale_payments',
+      'order_sales', 'sale_items', 'open_order_items', 'open_orders', 'sales', 'purchase_items', 'purchases', 'expenses', 'money_movements', 'daily_closing_lines',
+      'daily_closings', 'shift_closing_lines', 'shift_closings', 'period_locks', 'duty_sales', 'duty_shifts', 'fuel_sales', 'fuel_sessions', 'fuel_shift_payments',
+      'fuel_shift_readings', 'fuel_shifts', 'tank_dips', 'fuel_stock_log', 'fuel_items', 'fuel_pumps', 'fuel_tanks', 'stock_movements', 'price_changes',
+      'product_images', 'products', 'customer_businesses', 'customers', 'supplier_businesses', 'suppliers', 'idempotency_keys', 'login_attempts'];
+    assert.ok(count('sales') > 0 && count('journal_entries') > 0 && count('duty_sales') > 0, 'there is test data to clear');
+    // Exactly what the owner runs once (on the live database with --remote): here on the test database, app stopped.
+    await stopServer();
+    wrangler('d1', 'execute', 'meecaad', '--local', '--persist-to', persist, '--file', 'scripts/wipe-test-data.sql');
+    server = startServer();
+    await waitUp();
+    for (const t of wiped) assert.equal(count(t), 0, `${t} cleared`);
+    for (const t of kept) assert.equal(count(t), before[t], `${t} kept`);
+    assert.deepEqual(sql('SELECT action FROM audit_log').map((r) => r.action), ['clean_start'], 'the audit log starts with the clean start');
+    const triggers = sql("SELECT name FROM sqlite_master WHERE type = 'trigger'").map((r) => r.name);
+    for (const t of ['journal_entries_no_update', 'journal_entries_no_delete', 'journal_lines_no_update', 'journal_lines_no_delete', 'audit_no_update', 'audit_no_delete',
+      'item_daily_add', 'item_daily_return', 'item_daily_void', 'sales_daily_add', 'sales_daily_void']) assert.ok(triggers.includes(t), `trigger ${t} in place`);
+    // The system works from zero: the owner is still signed in, a product and a sale start the books again.
+    const tea2 = (await owner.post('/products', { business: 'store', name: 'First real product', kind: 'item', salePrice: 250, openingQty: 10, openingCost: 150 })).id;
+    const first = await owner.post('/sales', { business: 'store', items: [{ product: tea2, qty: 2 }], payments: [{ method: 'cash', amount: 500 }] });
+    assert.equal((await owner.get(`/sales/${first.id}`)).number, 1, 'numbers start again at 1');
+    const pt = await owner.get(`/tracking/profit?business=store&from=${today}&to=${today}`);
+    assert.deepEqual([pt.totals.revenue, pt.totals.cogs, pt.totals.losses, pt.totals.cashDiff, pt.totals.profit], [500, 300, 0, 0, 200], 'profit starts clean');
+    const all = await owner.get(`/reports/summary?business=all&from=2000-01-01&to=${today}`);
+    assert.deepEqual([all.profit.all.revenue, all.profit.all.losses, all.profit.all.expenses], [500, 0, 0], 'no old losses, sales or expenses anywhere');
+    assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), [], 'books balance');
+    assert.throws(() => sql('DELETE FROM journal_entries'), 'the journal is append-only again');
+    assert.equal((await owner.get('/customers?business=store')).length, 0);
+    assert.equal((await owner.get('/expense-categories?business=store')).length > 0, true, 'expense categories kept');
   });
 
   console.log(`\n${passed} test groups passed`);

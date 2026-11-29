@@ -43,8 +43,7 @@ const MOVE_LABEL: Record<string, string> = {
 };
 
 export function StockPage({ view }: { view: CatalogView }) {
-  const { business, can, user } = useAuth();
-  const [wipe, setWipe] = useState(false);   // one-time "delete all products" (test data) — remove once used
+  const { business, can } = useAuth();
   const v = VIEW[view];
   const kind = v.kind;
   const menu = view === 'menu';   // the restaurant menu: no stock, just pictures and prices
@@ -102,8 +101,6 @@ export function StockPage({ view }: { view: CatalogView }) {
       <PageHeader icon={<PackageSearch size={22} />} title={v.title}
         subtitle={menu ? `${live.length} items on the menu${best?.sold_30d ? ` · best seller: ${best.name} (${num(best.sold_30d)} sold in 30 days)` : ''} · ${money(revenue30)} sold in 30 days${unsold ? ` · ${unsold} not sold at all` : ''}` : `Stock value ${money(value)} at cost · ${low} items low or out of stock`}
         actions={can('catalog') && <div className="row">
-          {/* One-time: clear the test products before real use. Owner only. TODO remove after the owner has used it. */}
-          {view === 'products' && user?.owner && all.length > 0 && <button type="button" className="btn btn-ghost btn-danger-text" onClick={() => setWipe(true)}><Trash2 size={16} /> Delete all products</button>}
           {view === 'products' && <button type="button" className="btn btn-secondary" onClick={() => setBulk(true)}><Upload size={16} /> Bulk upload</button>}
           <button type="button" className="btn btn-primary" onClick={() => setEdit({})}><Plus size={16} /> {v.add}</button>
         </div>} />
@@ -202,7 +199,6 @@ export function StockPage({ view }: { view: CatalogView }) {
 
       {edit && <ProductModal product={edit} view={view} categories={categories} onClose={() => setEdit(null)} onDone={() => { setEdit(null); products.reload(); }} />}
       {removing && <DeleteProductModal product={removing} onClose={() => setRemoving(null)} onDone={() => { setRemoving(null); products.reload(); deleted.reload(); moves.reload(); }} />}
-      {wipe && <DeleteAllModal products={all} onClose={() => setWipe(false)} onDone={() => { products.reload(); deleted.reload(); moves.reload(); }} />}
       {bulk && <ProductBulkUpload existing={all.map((p: any) => p.name)} onClose={() => setBulk(false)} onSaved={() => { products.reload(); moves.reload(); }} />}
       {adjust && <AdjustModal product={adjust} onClose={() => setAdjust(null)} onDone={() => { setAdjust(null); products.reload(); moves.reload(); }} />}
     </div>
@@ -490,51 +486,3 @@ function DeleteProductModal({ product, onClose, onDone }: { product: any; onClos
   );
 }
 
-/**
- * One-time clean start: deletes every product of this business with the normal, safe delete
- * (never-used ones removed, used ones kept in Deleted with their history; opening stock that was
- * never sold or bought is undone, other stock written off). Owner only. To be removed once used.
- */
-function DeleteAllModal({ products, onClose, onDone }: { products: any[]; onClose: () => void; onDone: () => void }) {
-  const [word, setWord] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(0);
-  const [failed, setFailed] = useState<string[]>([]);
-  const [finished, setFinished] = useState(false);
-  const [list] = useState(products);   // the products when the window opened (the page list empties as they go)
-  const run = async () => {
-    setBusy(true); setFailed([]);
-    const bad: string[] = [];
-    let n = 0;
-    for (const p of list) {
-      try {
-        const c = await get(`/products/${p.id}/delete-check`);
-        const stock = p.track_stock && c.stock > 0 ? (c.onlyOpening ? 'mistake' : 'loss') : undefined;
-        await post(`/products/${p.id}/delete`, { stock, reason: 'Starting fresh: test products removed' }, crypto.randomUUID());
-      } catch (e: any) { bad.push(`${p.name}: ${e.message}`); }
-      n += 1; setDone(n);
-    }
-    setFailed(bad); setBusy(false); setFinished(true); onDone();
-  };
-  return (
-    <Modal open onClose={busy ? () => {} : onClose} title="Delete all products?" width="sm"
-      footer={finished
-        ? <button type="button" className="btn btn-primary" onClick={onClose}>Close</button>
-        : <><button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>Cancel</button>
-          <button type="button" className="btn btn-danger" disabled={busy || word.trim().toUpperCase() !== 'DELETE'} onClick={run}><Trash2 size={15} /> {busy ? `Deleting… ${done}/${list.length}` : `Delete ${list.length} products`}</button></>}>
-      <div className="form-stack">
-        {!finished ? (
-          <>
-            <div className="mc-warn">This deletes <strong>all {list.length} products</strong> to start with real data. Products never sold or bought are removed completely; the others move to <strong>Deleted</strong> and their past sales stay in the history. Stock still on hand is taken out (opening stock that was never sold or bought is undone with no loss; other stock is written off).</div>
-            <Field label='Type DELETE to confirm'><input className="form-input" value={word} onChange={(e) => setWord(e.target.value)} autoFocus disabled={busy} /></Field>
-          </>
-        ) : (
-          <div className={failed.length ? 'mc-warn' : 'mc-note'}>
-            {list.length - failed.length} of {list.length} products deleted.
-            {failed.length > 0 && <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{failed.map((f) => <li key={f} className="small">{f}</li>)}</ul>}
-          </div>
-        )}
-      </div>
-    </Modal>
-  );
-}

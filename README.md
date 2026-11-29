@@ -195,6 +195,17 @@ The D1 binding is declared in `wrangler.toml` (`binding = "DB"`); Pages picks it
 - Never edit an applied migration. Add a new file `migrations/0002_<what>.sql` — the build embeds it (`scripts/embed-migrations.mjs`). The app applies it on the next request, or you can run `npm run db:migrate:remote`. Both record it in `d1_migrations`.
 - Take a backup first (below). Migrations must only add or alter — never drop tables holding financial data.
 
+## Clean start before real use (one time)
+
+`scripts/wipe-test-data.sql` removes all test activity in every business — products and stock, sales, returns, orders, purchases, expenses, debt payments, customers, suppliers, the books and their summaries, closings and month locks, the fuel station's shifts/sales/inventory/tanks, profit summaries and the audit log — and keeps the setup: users and roles, businesses, payment methods, settings, expense categories, restaurant tables and exchange rates. The journal and audit log are append-only again afterwards, and the new audit log's first line records the clean start. Run it once, from the project folder:
+
+```bash
+npx wrangler d1 time-travel info meecaad
+npx wrangler d1 execute meecaad --remote --file=scripts/wipe-test-data.sql
+```
+
+The first command shows the database's current restore point (in case it is ever needed). The script is tested end to end in `npm test` (the last group).
+
 ## Backup and recovery
 
 - **Point-in-time recovery (built into D1):** D1 Time Travel keeps 7 days of history on the free plan and 30 days on Workers Paid ($5/month).
