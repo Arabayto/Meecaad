@@ -33,7 +33,7 @@ export function StoreSalesPage() {
   const stats = useLoad(() => get('/sales/stats', { business }), [business, saved]);
   const list = useLoad(() => get('/sales/records', { business, page: String(page), q, method: filters.method, debt: filters.debt, from: filters.from, to: filters.to }),
     [business, page, q, filters.method, filters.debt, filters.from, filters.to, saved]);
-  const [newSale, setNewSale] = useState(false);
+  const [last, setLast] = useState<{ id: string; number: number; total: number } | null>(null);   // the sale just made (to print)
   const [expanded, setExpanded] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<any>(null);
   const [returning, setReturning] = useState<any>(null);
@@ -48,15 +48,14 @@ export function StoreSalesPage() {
 
   return (
     <div className="module-page ph ph-sales">
-      <div className="ph-topbar">
-        {can('sell') && <button type="button" className="ph-btn ph-btn--new" onClick={() => setNewSale(true)}><Plus size={18} /> New Sale</button>}
-      </div>
+      {/* Selling is always open at the top: no window to open for each customer. */}
+      {can('sell') && <SaleForm rate={s?.rate ?? null} last={last} onPrint={async () => last && setReceipt(await openFull(last.id))}
+        onSaved={(sale) => { setLast(sale); refresh(); }} />}
 
-      <div className="ph-cards">
+      <div className="ph-cards ph-cards--3">
         <Stat tone="blue" icon={<ShoppingCart />} value={s ? num(s.total) : '—'} label="Total Sales" />
         <Stat tone="indigo" icon={<Calendar />} value={s ? num(s.today) : '—'} label="Today's Sales" />
         <Stat tone="green" icon={<DollarSign />} value={s ? money(s.todayRevenue) : '—'} label="Today's Revenue" />
-        <Stat tone="purple" icon={<Package />} value={s ? num(s.products) : '—'} label="Available Products" />
       </div>
 
       <div className="ph-card">
@@ -152,8 +151,6 @@ export function StoreSalesPage() {
         </div>
       </div>
 
-      {newSale && <NewSaleModal onClose={() => setNewSale(false)} rate={s?.rate ?? null}
-        onSaved={async (id) => { setNewSale(false); refresh(); setReceipt(await openFull(id)); }} />}
       <Modal open={Boolean(receipt)} onClose={() => setReceipt(null)} title={receipt ? `Sale #${receipt.number}` : ''} width="sm"
         footer={<><button type="button" className="btn btn-secondary" onClick={() => setReceipt(null)}>Close</button>
           <button type="button" className="btn btn-primary" onClick={() => window.print()}><Printer size={16} /> Print receipt</button></>}>
@@ -223,7 +220,7 @@ function Pages({ page, pages, more, onPage }: { page: number; pages: number; mor
   );
 }
 
-// ── New Sale window ────────────────────────────────────────────
+// ── New Sale (always open at the top of the page) ──────────────
 interface Line { product: any; qty: number }
 
 /** "rice 2" → { term: "rice", qty: 2 }; "rice" → qty 1. */
@@ -234,7 +231,9 @@ const parseQuick = (text: string) => {
   return { term, qty: qty > 0 ? qty : 1 };
 };
 
-function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved: (id: string) => void; rate: number | null }) {
+function SaleForm({ onSaved, onPrint, rate, last }: {
+  onSaved: (sale: { id: string; number: number; total: number }) => void; onPrint: () => void; rate: number | null; last: { id: string; number: number; total: number } | null;
+}) {
   const { business, today, activeMethods } = useAuth();
   const { addToast } = useToast();
   const products = useLoad(() => get('/products', { business }), [business]);
@@ -292,7 +291,13 @@ function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved
       items: cart.map((l) => ({ product: l.product.id, qty: l.qty })),
       payments: debt ? [] : [{ method, amount: total }],
     }, key), 'Sale completed');
-    if (r) onSaved(r.id);
+    if (r) {
+      // Ready for the next customer at once: the form empties, the cursor goes back to the product box.
+      const saleTotal = total;
+      clear(); products.reload(); customers.reload();
+      const full = await get(`/sales/${r.id}`).catch(() => null);
+      onSaved({ id: r.id, number: full?.number ?? 0, total: full?.total ?? saleTotal });
+    }
   };
   const addCustomer = async () => {
     const name = custText.trim();
@@ -301,26 +306,31 @@ function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved
   };
 
   // Keyboard: Ctrl+Enter or F9 completes; Ctrl+Delete removes the last item.
+  const clear = () => {
+    setCart([]); setCustomer(null); setCustText(''); setDebt(false); setQuick(''); setMethod(activeMethods[0]?.id ?? 'cash');
+    quickRef.current?.focus();
+  };
   const completeRef = useRef(complete); completeRef.current = complete;
   const cartRef = useRef(cart); cartRef.current = cart;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey && e.key === 'Enter') || e.key === 'F9') { e.preventDefault(); completeRef.current(); }
       if (e.ctrlKey && e.key === 'Delete') { e.preventDefault(); setCart((c) => c.slice(0, -1)); }
-      // Esc closes the window only while nothing is in the sale (a sale being made is never lost by a key).
-      if (e.key === 'Escape' && document.activeElement !== quickRef.current && !cartRef.current.length) onClose();
+
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
   useEffect(() => { quickRef.current?.focus(); }, []);
 
   return (
-    <div className="ph-modal-backdrop" role="dialog" aria-modal="true" aria-label="New Sale" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="ph-modal ph ph-sales">
-        <div className="ph-modal__head">
-          <h5><Plus /> New Sale</h5>
-          <button type="button" className="ph-close" onClick={onClose} aria-label="Close"><X size={22} /></button>
+    <div className="ph-card ph-sale-form">
+        <div className="ph-card__head">
+          <h5><ShoppingCart /> New Sale</h5>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {last && <span className="ph-last">✓ Sale #{last.number} · {money(last.total)} <button type="button" className="ph-btn ph-btn--outline-secondary" onClick={onPrint}><Printer size={14} /> Receipt</button></span>}
+            {cart.length > 0 && <button type="button" className="ph-btn ph-btn--outline-secondary" onClick={clear}><X size={14} /> Clear</button>}
+          </div>
         </div>
         <div className="ph-modal__body">
           <div>
@@ -452,12 +462,10 @@ function NewSaleModal({ onClose, onSaved, rate }: { onClose: () => void; onSaved
         )}
         <div className="ph-modal__foot">
           <div className="ph-hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> or <kbd>F9</kbd> to complete sale</div>
-          <button type="button" className="ph-btn ph-btn--secondary" onClick={onClose}>Cancel</button>
           <button type="button" className="ph-btn ph-btn--primary" disabled={busy || !cart.length || badQty || Boolean(short) || needCustomer} onClick={complete}>
-            <Check size={18} /> {busy ? 'Saving…' : 'Complete Sale (Ctrl+Enter)'}
+            <Check size={18} /> {busy ? 'Saving…' : `Complete Sale ${cart.length ? money(total) : ''} (Ctrl+Enter)`}
           </button>
         </div>
-      </div>
     </div>
   );
 }
