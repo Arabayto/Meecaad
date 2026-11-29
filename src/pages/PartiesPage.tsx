@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { Plus, Printer, RotateCcw, Trash2, Upload, UserCheck, Users } from 'lucide-react';
 import { CustomerBulkUpload } from '../components/CustomerBulkUpload';
-import { get, money, patch, post, toCents } from '../api';
+import { get, money, patch, post, slsh, toCents, toShillings } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
-import { BizTag, ErrorBox, Field, Money, MoneyInput, PageHeader, ReasonModal, addDays, useLoad, useSubmit } from '../components/ui';
+import { BizTag, ErrorBox, Field, Money, MoneyInput, PageHeader, ReasonModal, Stat, addDays, useLoad, useSubmit } from '../components/ui';
 
 /** Customers (what they owe us) or suppliers (what we owe them), per business. */
 export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
@@ -25,6 +25,7 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
   const [cancelDebt, setCancelDebt] = useState<any>(null);
   const [statement, setStatement] = useState<any>(null);
   const [cancelPay, setCancelPay] = useState<any>(null);
+  const [cancelSlsh, setCancelSlsh] = useState<any>(null);
   const [removing, setRemoving] = useState<any>(null);
   const [showDeleted, setShowDeleted] = useState(false);
   const deleted = useLoad(() => (showDeleted ? get(`/${kind}`, { business: scopeId, deleted: '1' }) : Promise.resolve(null)), [kind, scopeId, showDeleted]);
@@ -33,8 +34,13 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
     if (await runRestore(() => post(`/${kind}/${c.id}/restore`, {}), `${c.name} is back`)) { deleted.reload(); list.reload(); }
   };
 
-  const rows = (list.data ?? []).filter((c: any) => (showAll || c.balance !== 0 || search) && (!search || `${c.name} ${c.phone ?? ''}`.toLowerCase().includes(search.toLowerCase())));
+  const rows = (list.data ?? []).filter((c: any) => (showAll || c.balance !== 0 || c.balance_slsh || search) && (!search || `${c.name} ${c.phone ?? ''}`.toLowerCase().includes(search.toLowerCase())));
   const total = (list.data ?? []).reduce((s: number, c: any) => s + c.balance, 0);
+  // Shillings are their own total: never converted to dollars or added to them.
+  const totalSlsh = (list.data ?? []).reduce((s: number, c: any) => s + (c.balance_slsh ?? 0), 0);
+  const owingUsd = (list.data ?? []).filter((c: any) => c.balance > 0).length;
+  const owingSlsh = (list.data ?? []).filter((c: any) => c.balance_slsh > 0).length;
+  const openStatement = async (c: any) => setStatement(await get(`/${kind}/${c.id}/statement`, { business: scopeId }));
   const canPay = !admin && (isCustomers ? can('sell') || can('fuel') : can('purchase'));
   const canEdit = isCustomers ? can('sell') || can('fuel') || admin : can('purchase') || can('stock') || admin;
 
@@ -42,11 +48,17 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
     <div className="module-page">
       <PageHeader icon={isCustomers ? <UserCheck size={22} /> : <Users size={22} />}
         title={isCustomers ? 'Customers & debts' : 'Suppliers'}
-        subtitle={`${isCustomers ? 'Customers owe' : 'We owe'} ${money(total)} — ${scope === 'all' ? 'all businesses' : businessName(business)}`}
+        subtitle={`${isCustomers ? `Customers owe ${money(total)} and ${slsh(totalSlsh)}` : `We owe ${money(total)}`} — ${scope === 'all' ? 'all businesses' : businessName(business)}`}
         actions={canEdit && !admin && <div className="row">
           {isCustomers && canPay && <button type="button" className="btn btn-secondary" onClick={() => setBulk(true)}><Upload size={16} /> Bulk upload</button>}
           <button type="button" className="btn btn-primary" onClick={() => setEdit({})}>Add {isCustomers ? 'customer' : 'supplier'}</button>
         </div>} />
+      {isCustomers && (
+        <section className="stat-grid">
+          <Stat label="Owed in dollars (USD)" value={money(total)} sub={`${owingUsd} ${owingUsd === 1 ? 'customer' : 'customers'} owe dollars`} />
+          <Stat label="Owed in Shillings (SLSH)" value={slsh(totalSlsh)} sub={`${owingSlsh} ${owingSlsh === 1 ? 'customer' : 'customers'} owe Shillings`} />
+        </section>
+      )}
       <div className="panel">
         <div className="row row--between" style={{ marginBottom: 12 }}>
           <div className="row">
@@ -58,24 +70,26 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
         <ErrorBox error={list.error} />
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Name</th>{admin && <th>Businesses</th>}<th>Phone</th><th className="num">{isCustomers ? 'Owes us' : 'We owe'}</th><th>Last {isCustomers ? 'credit' : 'purchase'}</th><th>Last payment</th><th></th></tr></thead>
+            <thead><tr><th>Name</th>{admin && <th>Businesses</th>}<th className="hide-sm">Phone</th>{isCustomers ? <><th className="num">Owes (USD)</th><th className="num">Owes (SLSH)</th></> : <th className="num">We owe</th>}<th>Last {isCustomers ? 'credit' : 'purchase'}</th><th>Last payment</th><th></th></tr></thead>
             <tbody>
               {rows.map((c: any) => {
                 const lastActivity = c.last_payment ?? c.last_charge;
                 const overdue = isCustomers && c.balance > 0 && lastActivity && lastActivity < addDays(today, -30);
+                const owes = c.balance > 0 || (isCustomers && c.balance_slsh > 0);
                 return (
                   <tr key={c.id} style={{ opacity: c.active ? 1 : 0.5 }}>
-                    <td><strong>{c.name}</strong> {overdue && <StatusBadge label="Overdue" tone="red" />}{c.notes && <div className="small muted">{c.notes}</div>}</td>
+                    <td><strong>{c.name}</strong> {overdue && <StatusBadge label="Overdue" tone="red" />}{c.phone && <div className="small muted show-sm">{c.phone}</div>}{c.notes && <div className="small muted">{c.notes}</div>}</td>
                     {admin && <td><div className="row">{(c.businesses ?? []).map((b: string) => <BizTag key={b} id={b} />)}</div></td>}
-                    <td className="small">{c.phone}</td>
+                    <td className="small hide-sm">{c.phone}</td>
                     <td className="num"><Money c={c.balance} strong /></td>
+                    {isCustomers && <td className="num">{c.balance_slsh ? <strong>{slsh(c.balance_slsh)}</strong> : <span className="muted">—</span>}</td>}
                     <td className="small">{c.last_charge ?? '—'}</td>
                     <td className="small">{c.last_payment ?? '—'}</td>
                     <td>
                       <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-                        {canPay && scope === 'business' && c.balance > 0 && <button type="button" className="btn btn-primary btn-xs" onClick={() => setPaying(c)}>{isCustomers ? 'Receive payment' : 'Pay'}</button>}
+                        {canPay && scope === 'business' && owes && <button type="button" className="btn btn-primary btn-xs" onClick={() => setPaying(c)}>{isCustomers ? 'Receive payment' : 'Pay'}</button>}
                         {canPay && isCustomers && scope === 'business' && <button type="button" className="btn btn-secondary btn-xs" onClick={() => setAdding(c)}><Plus size={13} /> Add debt</button>}
-                        <button type="button" className="btn btn-ghost btn-xs" onClick={async () => setStatement(await get(`/${kind}/${c.id}/statement`, { business: scopeId }))}>Statement</button>
+                        <button type="button" className="btn btn-ghost btn-xs" onClick={() => openStatement(c)}>{isCustomers ? 'Account' : 'Statement'}</button>
                         {canEdit && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setEdit(c)}>Edit</button>}
                         {canEdit && <button type="button" className="btn btn-ghost btn-xs btn-danger-text" onClick={() => setRemoving(c)} aria-label={`Delete ${c.name}`}><Trash2 size={13} /> Delete</button>}
                       </div>
@@ -83,7 +97,7 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
                   </tr>
                 );
               })}
-              {!list.loading && !rows.length && <tr><td colSpan={admin ? 7 : 6} className="muted">{showAll ? 'Nobody added yet.' : `Nobody ${isCustomers ? 'owes money' : 'is owed money'}. Tick "Show everyone" to see all.`}</td></tr>}
+              {!list.loading && !rows.length && <tr><td colSpan={(admin ? 7 : 6) + (isCustomers ? 1 : 0)} className="muted">{showAll ? 'Nobody added yet.' : `Nobody ${isCustomers ? 'owes money' : 'is owed money'}. Tick "Show everyone" to see all.`}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -115,13 +129,20 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
       {bulk && <CustomerBulkUpload existing={list.data ?? []} onClose={() => setBulk(false)} onSaved={() => list.reload()} />}
       {adding && <AddDebtModal party={adding} onClose={() => setAdding(null)} onDone={() => { setAdding(null); list.reload(); }} />}
       {paying && <PayModal kind={kind} party={paying} onClose={() => setPaying(null)} onDone={() => { setPaying(null); list.reload(); }} />}
-      <Modal open={Boolean(statement)} onClose={() => setStatement(null)} title="Statement" width="lg"
+      <Modal open={Boolean(statement)} onClose={() => setStatement(null)} title={isCustomers ? 'Customer account' : 'Statement'} width="xl"
         footer={<button type="button" className="btn btn-primary" onClick={() => window.print()}><Printer size={16} /> Print</button>}>
         {statement && (
           <div className="print-area">
             <img className="print-only print-logo" src="/logo-full.svg" alt="Meecaad" />
             <h3 style={{ margin: '0 0 4px' }}>{(statement.customer ?? statement.supplier).name}</h3>
-            <p className="muted small">{scope === 'all' ? 'All businesses' : businessName(business)} · balance {money(statement.balance)} {isCustomers ? 'owed to us' : 'we owe'}</p>
+            <p className="muted small" style={{ marginTop: 0 }}>{scope === 'all' ? 'All businesses' : businessName(business)}{isCustomers ? '' : ` · balance ${money(statement.balance)} we owe`}</p>
+            {isCustomers && (
+              <section className="stat-grid" style={{ marginBottom: 12 }}>
+                <Stat label="Owes in dollars (USD)" value={money(statement.balance)} tone={statement.balance > 0 ? 'red' : 'green'} />
+                <Stat label="Owes in Shillings (SLSH)" value={slsh(statement.slsh?.balance)} tone={statement.slsh?.balance > 0 ? 'red' : 'green'} />
+              </section>
+            )}
+            {isCustomers && <h4 style={{ margin: '4px 0 6px' }}>Dollars (USD)</h4>}
             <div className="table-wrap">
               <table>
                 <thead><tr><th>Date</th><th>Business</th><th>Details</th><th className="num">{isCustomers ? 'Credit given' : 'Bought on credit'}</th><th className="num">Paid / returned</th><th className="num">Balance</th><th></th></tr></thead>
@@ -141,13 +162,38 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
                       </td>
                     </tr>
                   ))}
-                  {!statement.lines.length && <tr><td colSpan={7} className="muted">No transactions.</td></tr>}
+                  {!statement.lines.length && <tr><td colSpan={7} className="muted">No dollar transactions.</td></tr>}
                 </tbody>
               </table>
             </div>
+            {isCustomers && (
+              <>
+                <h4 style={{ margin: '16px 0 6px' }}>Shillings (SLSH)</h4>
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr><th>Date</th><th>Business</th><th>Details</th><th className="num">Debt</th><th className="num">Paid</th><th className="num">Balance</th><th></th></tr></thead>
+                    <tbody>
+                      {(statement.slsh?.lines ?? []).map((l: any) => (
+                        <tr key={l.id} style={l.status === 'voided' ? { opacity: 0.5, textDecoration: 'line-through' } : undefined}>
+                          <td className="small">{l.entry_date}</td><td><BizTag id={l.business_id} /></td>
+                          <td className="small" style={{ whiteSpace: 'normal', minWidth: 160 }}>{l.kind === 'debt' ? 'Debt' : `Payment${l.method_name ? ` (${l.method_name})` : ''}`}{l.note ? ` — ${l.note}` : ''}{l.status === 'voided' ? ` · cancelled: ${l.void_reason}` : ''}</td>
+                          <td className="num">{l.kind === 'debt' ? slsh(l.amount) : ''}</td><td className="num">{l.kind === 'payment' ? slsh(l.amount) : ''}</td>
+                          <td className="num"><strong>{slsh(l.balance)}</strong></td>
+                          <td className="no-print">{l.status === 'completed' && canIn('void', l.business_id) && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setCancelSlsh(l)}>Cancel {l.kind}</button>}</td>
+                        </tr>
+                      ))}
+                      {!(statement.slsh?.lines ?? []).length && <tr><td colSpan={7} className="muted">No Shilling transactions.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </div>
         )}
       </Modal>
+      {cancelSlsh && <ReasonModal open onClose={() => setCancelSlsh(null)} title={`Cancel this Shilling ${cancelSlsh.kind}?`} action={`/slsh/${cancelSlsh.id}/void`} confirmLabel={`Cancel ${cancelSlsh.kind}`}
+        message={<>{slsh(cancelSlsh.amount)} on {cancelSlsh.entry_date}. {cancelSlsh.kind === 'debt' ? 'It comes off what the customer owes in Shillings.' : 'The Shilling debt comes back.'}</>}
+        onDone={() => { setCancelSlsh(null); setStatement(null); list.reload(); }} />}
       {cancelDebt && <ReasonModal open onClose={() => setCancelDebt(null)} title="Cancel this debt?" action={`/debts/${cancelDebt.ref_id}/void`} confirmLabel="Cancel debt"
         message={<>{money(cancelDebt.amount)} added on {cancelDebt.entry_date}. Use this only for a debt added by mistake: it comes off what the customer owes.</>}
         onDone={() => { setCancelDebt(null); setStatement(null); list.reload(); }} />}
@@ -162,13 +208,14 @@ function EditModal({ kind, party, admin, onClose, onDone }: { kind: string; part
   const { business, businesses, businessName } = useAuth();
   const [f, setF] = useState({ name: party.name ?? '', phone: party.phone ?? '', notes: party.notes ?? '', active: party.active ?? 1, businesses: (party.businesses ?? []) as string[] });
   const [owes, setOwes] = useState('');
+  const [owesSlsh, setOwesSlsh] = useState('');
   const [debtNote, setDebtNote] = useState('');
   const newCustomer = kind === 'customers' && !party.id && !admin;
   const { run, busy } = useSubmit();
   const save = async () => {
     // New records belong to this portal's business; only the owner (admin) shares a record with other businesses.
     const { businesses: links, ...rest } = f;
-    const debt = newCustomer && toCents(owes) > 0 ? { openingDebt: toCents(owes), debtNote } : {};
+    const debt = newCustomer ? { ...(toCents(owes) > 0 ? { openingDebt: toCents(owes) } : {}), ...(toShillings(owesSlsh) > 0 ? { openingDebtSlsh: toShillings(owesSlsh) } : {}), debtNote } : {};
     const r = await run((key) => (party.id ? patch(`/${kind}/${party.id}`, admin ? f : rest) : post(`/${kind}`, { ...rest, ...debt, business }, key)), 'Saved');
     if (r) onDone();
   };
@@ -181,9 +228,12 @@ function EditModal({ kind, party, admin, onClose, onDone }: { kind: string; part
         <Field label="Notes"><input className="form-input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
         {newCustomer && (
           <div className="form-row">
-            <Field label="Already owes (optional)" hint="An old debt, e.g. from the notebook. Not a sale."><MoneyInput value={owes} onChange={setOwes} /></Field>
-            <Field label="What for"><input className="form-input" placeholder="Old debt" value={debtNote} onChange={(e) => setDebtNote(e.target.value)} /></Field>
+            <Field label="Already owes in USD (optional)" hint="An old debt, e.g. from the notebook. Not a sale."><MoneyInput value={owes} onChange={setOwes} /></Field>
+            <Field label="Already owes in SLSH (optional)" hint="Kept apart from the dollars."><SlshInput value={owesSlsh} onChange={setOwesSlsh} /></Field>
           </div>
+        )}
+        {newCustomer && (toCents(owes) > 0 || toShillings(owesSlsh) > 0) && (
+          <Field label="What for"><input className="form-input" placeholder="Old debt" value={debtNote} onChange={(e) => setDebtNote(e.target.value)} /></Field>
         )}
         {party.id && <label className="row"><input type="checkbox" checked={Boolean(f.active)} onChange={(e) => setF({ ...f, active: e.target.checked ? 1 : 0 })} /> Active</label>}
         {admin && party.id && (
@@ -199,17 +249,49 @@ function EditModal({ kind, party, admin, onClose, onDone }: { kind: string; part
   );
 }
 
+/** Whole Shillings: "15,000". */
+function SlshInput({ value, onChange, autoFocus }: { value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+  return (
+    <div className="input-addon">
+      <input className="form-input" inputMode="numeric" placeholder="0" value={value} autoFocus={autoFocus}
+        onChange={(e) => { const d = e.target.value.replace(/[^0-9]/g, ''); onChange(d ? Number(d).toLocaleString('en-US') : ''); }} />
+      <span className="input-addon__suffix">SLSH</span>
+    </div>
+  );
+}
+
+/** Dollars or Shillings: the two debts are separate, each paid in its own currency. */
+function CurrencyPick({ value, onChange, usd, sl }: { value: 'USD' | 'SLSH'; onChange: (c: 'USD' | 'SLSH') => void; usd?: string; sl?: string }) {
+  return (
+    <div className="seg" role="radiogroup" aria-label="Currency">
+      {(['USD', 'SLSH'] as const).map((c) => (
+        <button key={c} type="button" role="radio" aria-checked={value === c} className={`seg__btn ${value === c ? 'seg__btn--on' : ''}`} onClick={() => onChange(c)}>
+          {c === 'USD' ? 'Dollars (USD)' : 'Shillings (SLSH)'}{(c === 'USD' ? usd : sl) && <span className="seg__sub">{c === 'USD' ? usd : sl}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function PayModal({ kind, party, onClose, onDone }: { kind: string; party: any; onClose: () => void; onDone: () => void }) {
   const { business, businessName, activeMethods, today } = useAuth();
   const isCustomers = kind === 'customers';
-  const [amount, setAmount] = useState((party.balance / 100).toFixed(2));
+  const owedSlsh = isCustomers ? party.balance_slsh ?? 0 : 0;
+  const [currency, setCurrency] = useState<'USD' | 'SLSH'>(party.balance > 0 || !owedSlsh ? 'USD' : 'SLSH');
+  const usd = currency === 'USD';
+  const owed = usd ? party.balance : owedSlsh;
+  const fmt = usd ? money : slsh;
+  const full = (c: 'USD' | 'SLSH') => (c === 'USD' ? (party.balance / 100).toFixed(2) : owedSlsh.toLocaleString('en-US'));
+  const [amount, setAmount] = useState(full(currency));
   const [method, setMethod] = useState('cash');
   const [note, setNote] = useState('');
   const [date, setDate] = useState(today);
   const { run, busy } = useSubmit();
+  const value = usd ? toCents(amount) : toShillings(amount);
+  const pick = (c: 'USD' | 'SLSH') => { setCurrency(c); setAmount(full(c)); };
   const save = async () => {
     const r = await run((key) => post('/money', {
-      type: isCustomers ? 'customer_payment' : 'supplier_payment', business, date, method, amount: toCents(amount), note,
+      type: isCustomers ? 'customer_payment' : 'supplier_payment', business, date, method, amount: value, note, currency,
       [isCustomers ? 'customer' : 'supplier']: party.id,
     }, key), 'Payment saved');
     if (r) onDone();
@@ -217,11 +299,12 @@ function PayModal({ kind, party, onClose, onDone }: { kind: string; party: any; 
   return (
     <Modal open onClose={onClose} title={isCustomers ? `Receive payment from ${party.name}` : `Pay ${party.name}`} width="sm"
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy || toCents(amount) <= 0 || toCents(amount) > party.balance} onClick={save}>Save payment</button></>}>
+        <button type="button" className="btn btn-primary" disabled={busy || value <= 0 || value > owed} onClick={save}>Save payment</button></>}>
       <div className="form-stack">
-        <div className="mc-note">{isCustomers ? `${party.name} owes ${businessName(business)}` : `${businessName(business)} owes ${party.name}`} <strong>{money(party.balance)}</strong>. This payment reduces the debt — it is not a new sale{isCustomers ? '' : ' or expense'}.</div>
+        {isCustomers && <CurrencyPick value={currency} onChange={pick} usd={`owes ${money(party.balance)}`} sl={`owes ${slsh(owedSlsh)}`} />}
+        <div className="mc-note">{isCustomers ? `${party.name} owes ${businessName(business)}` : `${businessName(business)} owes ${party.name}`} <strong>{fmt(owed)}</strong>{isCustomers ? (usd ? ' (dollars)' : ' (Shillings)') : ''}. This payment reduces the debt — it is not a new sale{isCustomers ? '' : ' or expense'}.{isCustomers ? ' Dollars and Shillings are paid separately.' : ''}</div>
         <div className="form-row">
-          <Field label="Amount"><MoneyInput value={amount} onChange={setAmount} autoFocus /></Field>
+          <Field label={usd ? 'Amount (USD)' : 'Amount (SLSH)'}>{usd ? <MoneyInput value={amount} onChange={setAmount} autoFocus /> : <SlshInput value={amount} onChange={setAmount} autoFocus />}</Field>
           <Field label={isCustomers ? 'Received in' : 'Paid from'}><select className="form-select" value={method} onChange={(e) => setMethod(e.target.value)}>{activeMethods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>
         </div>
         <div className="form-row">
@@ -229,13 +312,13 @@ function PayModal({ kind, party, onClose, onDone }: { kind: string; party: any; 
           <Field label="Note"><input className="form-input" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
         </div>
         <div className="row">
-          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAmount((party.balance / 100).toFixed(2))}>All {money(party.balance)}</button>
-          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAmount((Math.round(party.balance / 2) / 100).toFixed(2))}>Half</button>
+          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAmount(full(currency))}>All {fmt(owed)}</button>
+          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAmount(usd ? (Math.round(owed / 2) / 100).toFixed(2) : Math.round(owed / 2).toLocaleString('en-US'))}>Half</button>
           <span className="small muted">Paying part of it is fine: the rest stays owed.</span>
         </div>
-        {toCents(amount) > party.balance
+        {value > owed
           ? <div className="mc-error">More than the balance.</div>
-          : toCents(amount) > 0 && <div className={toCents(amount) === party.balance ? 'mc-note' : 'mc-warn'}>{toCents(amount) === party.balance ? <>Paid in full — {party.name} will owe nothing.</> : <>Part payment — {party.name} will still owe <strong>{money(party.balance - toCents(amount))}</strong>.</>}</div>}
+          : value > 0 && <div className={value === owed ? 'mc-note' : 'mc-warn'}>{value === owed ? <>Paid in full — {party.name} will owe nothing in {usd ? 'dollars' : 'Shillings'}.</> : <>Part payment — {party.name} will still owe <strong>{fmt(owed - value)}</strong>.</>}</div>}
       </div>
     </Modal>
   );
@@ -244,7 +327,7 @@ function PayModal({ kind, party, onClose, onDone }: { kind: string; party: any; 
 function DeletePartyModal({ kind, party, onClose, onDone }: { kind: 'customers' | 'suppliers'; party: any; onClose: () => void; onDone: () => void }) {
   const { run, busy } = useSubmit();
   const isCustomers = kind === 'customers';
-  const owes = party.balance !== 0;
+  const owes = party.balance !== 0 || Boolean(party.balance_slsh);
   const remove = async () => {
     if (await run((key) => post(`/${kind}/${party.id}/delete`, {}, key), `${party.name} deleted`)) onDone();
   };
@@ -253,35 +336,40 @@ function DeletePartyModal({ kind, party, onClose, onDone }: { kind: 'customers' 
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
         <button type="button" className="btn btn-danger" disabled={busy || owes} onClick={remove}><Trash2 size={15} /> Delete</button></>}>
       {owes
-        ? <div className="mc-error">{isCustomers ? `${party.name} still owes ${money(Math.abs(party.balance))}. Receive the payment first.` : `We still owe ${party.name} ${money(Math.abs(party.balance))}. Pay it first.`}</div>
+        ? <div className="mc-error">{isCustomers ? `${party.name} still owes ${[party.balance ? money(party.balance) : '', party.balance_slsh ? slsh(party.balance_slsh) : ''].filter(Boolean).join(' and ')}. Receive the payment first.` : `We still owe ${party.name} ${money(Math.abs(party.balance))}. Pay it first.`}</div>
         : <p style={{ margin: 0 }}>{party.name} disappears from this list and from the {isCustomers ? 'customer' : 'supplier'} pickers. If they appear in past {isCustomers ? 'sales or payments' : 'purchases or payments'}, those stay as they are and you can bring them back from <strong>Deleted</strong>; otherwise they are removed completely.</p>}
     </Modal>
   );
 }
 
-/** A debt that did not come from a sale: an old debt from the notebook, goods given outside the till. */
+/** A debt that did not come from a sale: an old debt from the notebook, goods given outside the till — in dollars or in Shillings. */
 function AddDebtModal({ party, onClose, onDone }: { party: any; onClose: () => void; onDone: () => void }) {
   const { business, businessName, today } = useAuth();
+  const [currency, setCurrency] = useState<'USD' | 'SLSH'>('USD');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [date, setDate] = useState(today);
   const { run, busy } = useSubmit();
-  const cents = toCents(amount);
+  const usd = currency === 'USD';
+  const value = usd ? toCents(amount) : toShillings(amount);
+  const now = usd ? party.balance : party.balance_slsh ?? 0;
+  const fmt = usd ? money : slsh;
   const save = async () => {
-    if (await run((key) => post(`/customers/${party.id}/debt`, { business, amount: cents, date, note }, key), 'Debt added')) onDone();
+    if (await run((key) => post(`/customers/${party.id}/debt`, { business, amount: value, currency, date, note }, key), 'Debt added')) onDone();
   };
   return (
     <Modal open onClose={onClose} title={`Add debt — ${party.name}`} width="sm"
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy || cents <= 0} onClick={save}>Add debt</button></>}>
+        <button type="button" className="btn btn-primary" disabled={busy || value <= 0} onClick={save}>Add debt</button></>}>
       <div className="form-stack">
-        <div className="mc-note">{party.name} owes {businessName(business)} <strong>{money(party.balance)}</strong> now. Use this for a debt that is not a sale here, e.g. an old debt from the notebook. It is not counted as a sale or profit, and no money leaves the till.</div>
+        <CurrencyPick value={currency} onChange={(c) => { setCurrency(c); setAmount(''); }} usd={`owes ${money(party.balance)}`} sl={`owes ${slsh(party.balance_slsh)}`} />
+        <div className="mc-note">{party.name} owes {businessName(business)} <strong>{money(party.balance)}</strong> and <strong>{slsh(party.balance_slsh)}</strong> now — two separate debts. Use this for a debt that is not a sale here, e.g. an old debt from the notebook. It is not counted as a sale or profit, and no money leaves the till.</div>
         <div className="form-row">
-          <Field label="Amount owed"><MoneyInput value={amount} onChange={setAmount} autoFocus /></Field>
+          <Field label={usd ? 'Amount owed (USD)' : 'Amount owed (SLSH)'}>{usd ? <MoneyInput value={amount} onChange={setAmount} autoFocus /> : <SlshInput value={amount} onChange={setAmount} autoFocus />}</Field>
           <Field label="Date"><input type="date" className="form-input" value={date} max={today} onChange={(e) => setDate(e.target.value)} /></Field>
         </div>
         <Field label="What for"><input className="form-input" placeholder="Old debt" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-        {cents > 0 && <div className="mc-warn">After this, {party.name} owes <strong>{money(party.balance + cents)}</strong>.</div>}
+        {value > 0 && <div className="mc-warn">After this, {party.name} owes <strong>{fmt(now + value)}</strong> in {usd ? 'dollars' : 'Shillings'}.</div>}
       </div>
     </Modal>
   );

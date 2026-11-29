@@ -17,6 +17,7 @@ import { StockPage } from './pages/StockPage';
 import { PurchasesPage } from './pages/PurchasesPage';
 import { ExpensesPage } from './pages/ExpensesPage';
 import { PartiesPage } from './pages/PartiesPage';
+import { BusinessSettings } from './pages/BusinessSettings';
 import { FuelInventory } from './pages/FuelInventory';
 import { FuelDashboard, FuelReports, FuelSalesPage, FuelSettings, FuelShiftsPage } from './pages/FuelStation';
 import { ClosingPage } from './pages/ClosingPage';
@@ -104,6 +105,7 @@ function PortalPage() {
     shift: [['sell'], <ShiftPage />],
     users: [['users'], <UsersPage />],
     closings: [['reports'], <ClosingsPage />],
+    settings: [['catalog'], <BusinessSettings />],
   } : p === 'fuel' ? {
     // The fuel station: sales (open shift → sales → xisaab xidh), shifts, credit customers, reports, settings.
     sales: [['fuel', 'reports'], <FuelSalesPage />],
@@ -128,6 +130,7 @@ function PortalPage() {
     suppliers: [['purchase'], <PartiesPage kind="suppliers" />],
     closing: [['close'], <ClosingPage />],
     reports: [['reports'], <StoreReports />],
+    settings: [['catalog'], <BusinessSettings />],
     profit: [['reports'], <ProfitTrackingPage />],
     xisaab: [['reports', 'close'], <XisaabPage />],
   } as Record<string, [Perm[], JSX.Element]>;

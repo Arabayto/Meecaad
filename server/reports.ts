@@ -2,7 +2,7 @@
 // Every figure is calculated from saved journal lines and stock records.
 
 import {
-  BUSINESS_FEATURES, HttpError, Tx, addDays, all, assertDayOpen, bad, bizScope, cents, entryDate, first, idemKey, newId, nowIso, placeholders, requireBiz, str, today,
+  BUSINESS_FEATURES, HttpError, Tx, addDays, all, assertDayOpen, bad, bizScope, cents, entryDate, first, idemKey, newId, nowIso, placeholders, requireBiz, slshTotals, str, today,
   type Ctx,
 } from './lib';
 import { shiftAlerts } from './fuelShifts';
@@ -119,7 +119,9 @@ export async function dashboard(ctx: Ctx) {
     all(ctx.db, `SELECT business_id, MAX(entry_date) AS last_closed FROM daily_closings WHERE status = 'closed' AND business_id IN (${p}) GROUP BY business_id`, ...scope),
     buildAlerts(ctx.db, scope),
   ]);
-  return { business: ctx.url.searchParams.get('business') || 'all', today: t, periods: ps, scope, figures, cash, receivable, payable, inventory, flow, activity, closings, alerts };
+  // What customers owe in Shillings: its own figure, never converted or added to the dollars.
+  const receivableSlsh = await slshTotals(ctx.db, scope);
+  return { business: ctx.url.searchParams.get('business') || 'all', today: t, periods: ps, scope, figures, cash, receivable, receivableSlsh, payable, inventory, flow, activity, closings, alerts };
 }
 
 async function buildAlerts(db: D1Database, scope: string[]) {
@@ -308,14 +310,17 @@ export async function businessReport(ctx: Ctx) {
     today: t0, items: expiringRows.map((x) => ({ ...x, days: Math.round((Date.parse(x.expiry_date) - Date.parse(t0)) / 86_400_000) })),
     expired: bucket(-100000, -1), within30: bucket(0, 30), within60: bucket(31, 60), within90: bucket(61, 90), undated: undated?.n ?? 0,
   };
-  const [owedTotal, debtTotal] = await Promise.all([
+  const [owedTotal, debtTotal, slshTop] = await Promise.all([
     first<any>(ctx.db, `SELECT COALESCE(SUM(balance), 0) AS total, COUNT(*) AS count FROM account_balances WHERE business_id = ? AND account = 'receivable' AND balance > 0`, business),
     first<any>(ctx.db, `SELECT COALESCE(-SUM(balance), 0) AS total, COUNT(*) AS count FROM account_balances WHERE business_id = ? AND account = 'payable' AND balance < 0`, business),
+    all<any>(ctx.db, `SELECT c.name, x.owed AS balance FROM (SELECT customer_id, SUM(CASE kind WHEN 'debt' THEN amount ELSE -amount END) AS owed FROM slsh_entries
+      WHERE business_id = ? AND status = 'completed' GROUP BY customer_id) x JOIN customers c ON c.id = x.customer_id WHERE x.owed > 0 ORDER BY x.owed DESC`, business),
   ]);
   return {
     business, from, to, previous: { from: pFrom, to: pTo, profit: prevProfit[business], sales: prevStats },
     profit: profit[business], sales: { ...stats, items: itemsSold?.qty ?? 0 }, products, slow, low, stock, cashiers, methods, expenses, daily,
-    customers, debtors: { total: owedTotal?.total ?? 0, count: owedTotal?.count ?? 0, top: debtors },
+    customers, debtors: { total: owedTotal?.total ?? 0, count: owedTotal?.count ?? 0, top: debtors,
+      slsh: { total: slshTop.reduce((t: number, x: any) => t + x.balance, 0), count: slshTop.length, top: slshTop.slice(0, 10) } },
     suppliers: { total: debtTotal?.total ?? 0, count: debtTotal?.count ?? 0, top: owed }, purchases, credit, expiry,
   };
 }

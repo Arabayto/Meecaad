@@ -4,7 +4,7 @@
 // customers, debts, purchases. "All transactions" is a second tab.
 import { Fragment, useState, type ReactNode } from 'react';
 import { BarChart3, Printer } from 'lucide-react';
-import { get, money, num } from '../api';
+import { get, money, num, slsh } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { Tabs } from '../components/Tabs';
 import { StatusBadge } from '../components/StatusBadge';
@@ -72,7 +72,8 @@ function Report({ d }: { d: any }) {
       <section className="kpi-grid">
         <Kpi label="Items sold" value={num(s.items)} sub={`${num(d.products.length)} different products`} />
         <Kpi label="Given on credit" value={money(d.credit.given)} sub={`paid back ${money(d.credit.collected)}`} />
-        <Kpi label="Customers owe" value={money(d.debtors.total)} sub={`${d.debtors.count} customers`} tone={d.debtors.total > 0 ? undefined : 'green'} />
+        <Kpi label="Customers owe (USD)" value={money(d.debtors.total)} sub={`${d.debtors.count} customers`} tone={d.debtors.total > 0 ? undefined : 'green'} />
+        <Kpi label="Customers owe (SLSH)" value={slsh(d.debtors.slsh?.total)} sub={`${d.debtors.slsh?.count ?? 0} customers`} tone={d.debtors.slsh?.total > 0 ? undefined : 'green'} />
         <Kpi label="Owed to suppliers" value={money(d.suppliers.total)} sub={`${d.suppliers.count} suppliers`} />
         <Kpi label="Stock value (at cost)" value={money(d.stock.value)} sub={`${d.stock.items} products · ${d.low.length} low or out`} tone={d.low.length ? 'red' : undefined} />
         <Kpi label="Expiring stock (at cost)" value={money(d.expiry.expired.value + d.expiry.within30.value)} tone={d.expiry.expired.count ? 'red' : undefined}
@@ -228,7 +229,9 @@ function Report({ d }: { d: any }) {
         <Panel kicker="Debts now" title="Who owes us · whom we owe">
           <div className="kv">
             {d.debtors.top.map((c: any) => <Fragment key={c.name}><span>{c.name}{c.last_paid ? <span className="small muted"> · paid {c.last_paid}</span> : ''}</span><span>{money(c.balance)}</span></Fragment>)}
-            <span className="kv-total">Customers owe us</span><span className="kv-total">{money(d.debtors.total)}</span>
+            <span className="kv-total">Customers owe us (USD)</span><span className="kv-total">{money(d.debtors.total)}</span>
+            {(d.debtors.slsh?.top ?? []).map((c: any) => <Fragment key={`s-${c.name}`}><span>{c.name}</span><span>{slsh(c.balance)}</span></Fragment>)}
+            <span className="kv-total">Customers owe us (SLSH)</span><span className="kv-total">{slsh(d.debtors.slsh?.total)}</span>
             {d.suppliers.top.map((x: any) => <Fragment key={x.name}><span>{x.name}</span><span>{money(x.balance)}</span></Fragment>)}
             <span className="kv-total">We owe suppliers</span><span className="kv-total">{money(d.suppliers.total)}</span>
           </div>

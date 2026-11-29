@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Activity, BarChart2, CreditCard, DollarSign, Filter, Hash, List, Printer, ShoppingCart, Smartphone, TrendingDown, TrendingUp } from 'lucide-react';
-import { get, money, num } from '../api';
+import { get, money, num, slsh } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { fmtClock, useLoad } from '../components/ui';
 import '../styles/pharma.css';
@@ -90,6 +90,26 @@ export function XisaabPage() {
                 <span className="ph-stat__sub">net money {money(t.net)}</span></div>
             </div>
           </div>
+
+          {d.slsh?.entries?.length > 0 && (
+            <div className="ph-card">
+              <div className="ph-card__head"><h5><Smartphone /> Shillings (SLSH) — kept separate from the dollars</h5></div>
+              <div className="ph-card__body">
+                <div className="ph-cards" style={{ marginBottom: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
+                  <XStat tone="teal" icon={<Activity />} value={slsh(d.slsh.collected)} label="Shilling debts collected" sub={d.slsh.methods.map((m: any) => `${m.name} ${slsh(m.amount)}`).join(' · ') || undefined} />
+                  <XStat tone="gray" icon={<TrendingDown />} value={slsh(d.slsh.added)} label="Shilling debts added" sub="by hand, not sales" />
+                </div>
+                <div className="ph-table-wrap"><table className="ph-table">
+                  <thead><tr><th>Time</th><th>By</th><th>Customer</th><th>Type</th><th className="num">SLSH</th></tr></thead>
+                  <tbody>{d.slsh.entries.map((x: any) => (
+                    <tr key={x.id}><td>{fmtClock(x.created_at)}</td><td>{x.by_name}</td><td>{x.customer_name}</td>
+                      <td>{x.kind === 'payment' ? `Debt payment (${methodName(x.method_id)})` : 'Debt added'}{x.note ? ` — ${x.note}` : ''}</td>
+                      <td className="num"><strong>{x.kind === 'payment' ? '+' : ''}{slsh(x.amount)}</strong></td></tr>
+                  ))}</tbody>
+                </table></div>
+              </div>
+            </div>
+          )}
 
           <div className="ph-card">
             <div className="ph-card__head">

@@ -4,7 +4,7 @@
 
 import {
   HttpError, Tx, all, assertDayOpen, bad, bizScope, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, paymentMethod, placeholders,
-  partyIn, qty, requireBiz, round3, str, today, type Ctx, type Line,
+  partyIn, qty, requireBiz, round3, shillings, slshOwed, str, today, type Ctx, type Line,
 } from './lib';
 import { assertShiftCurrent } from './shifts';
 
@@ -400,6 +400,10 @@ export async function createMovement(ctx: Ctx) {
   if (!MOVEMENT_PERM[type]) throw bad('Only debt payments can be recorded here: a customer paying, or a supplier being paid');
   // At the fuel station, debts are collected by the fuel staff (there is no till there).
   const business = requireBiz(ctx, b.business, type === 'customer_payment' && b.business === 'fuel' ? 'fuel' : MOVEMENT_PERM[type]);
+  if (b.currency === 'SLSH') {
+    if (type !== 'customer_payment') throw bad('Only customers pay in Shillings here');
+    return slshPayment(ctx, business);
+  }
   const date = entryDate(b.date);
   await assertDayOpen(ctx.db, business, date);
   await assertShiftCurrent(ctx, business);
@@ -450,7 +454,17 @@ export function addManualDebt(tx: Tx, d: { id: string; business: string; custome
   tx.audit('create', 'manual_debt', d.id, d.business, { customer: d.customer.name, amount: d.amount, note: d.note });
 }
 
-/** POST /customers/:id/debt { business, amount, date?, note? } */
+/**
+ * A debt in Somaliland Shillings, kept in its own ledger (slsh_entries): never converted to dollars,
+ * never added to the dollar debt, not in the dollar books.
+ */
+export function addSlshDebt(tx: Tx, d: { id: string; business: string; customer: { id: string; name: string }; date: string; amount: number; note: string | null; userId: string }) {
+  tx.run(`INSERT INTO slsh_entries (id, business_id, customer_id, entry_date, kind, amount, note, created_by, created_at) VALUES (?,?,?,?,'debt',?,?,?,?)`,
+    d.id, d.business, d.customer.id, d.date, d.amount, d.note, d.userId, nowIso());
+  tx.audit('create', 'slsh_debt', d.id, d.business, { customer: d.customer.name, slsh: d.amount, note: d.note });
+}
+
+/** POST /customers/:id/debt { business, amount, currency: 'USD' (cents) | 'SLSH' (whole Shillings), date?, note? } */
 export async function createDebt(ctx: Ctx) {
   const b = ctx.body;
   const business = requireBiz(ctx, b.business, debtPerm(b.business));
@@ -458,12 +472,51 @@ export async function createDebt(ctx: Ctx) {
   if (!customer) throw bad('Choose the customer');
   const date = entryDate(b.date);
   await assertDayOpen(ctx.db, business, date);
-  const amount = cents(b.amount, 'Amount', { min: 1 });
+  const slsh = b.currency === 'SLSH';
+  const amount = slsh ? shillings(b.amount, 'Amount') : cents(b.amount, 'Amount', { min: 1 });
   const note = str(b.note, 'What is it for', { max: 300 });
   const id = newId();
   const tx = new Tx(ctx.db, ctx.user);
-  addManualDebt(tx, { id, business, customer, date, amount, note, userId: ctx.user.id });
-  return tx.commit(idemKey(ctx), { id });
+  (slsh ? addSlshDebt : addManualDebt)(tx, { id, business, customer, date, amount, note, userId: ctx.user.id });
+  return tx.commit(idemKey(ctx), { id, currency: slsh ? 'SLSH' : 'USD' });
+}
+
+/** A customer paying a Shilling debt (part or all of it): Shillings in, the Shilling debt goes down. */
+async function slshPayment(ctx: Ctx, business: string) {
+  const b = ctx.body;
+  const date = entryDate(b.date);
+  await assertDayOpen(ctx.db, business, date);
+  await assertShiftCurrent(ctx, business);
+  const customer = await partyIn(ctx.db, 'customer', b.customer, business);
+  if (!customer) throw bad('Choose the customer');
+  const amount = shillings(b.amount, 'Amount');
+  const owed = await slshOwed(ctx.db, business, customer.id);
+  if (amount > owed) throw bad(`${customer.name} owes only ${owed.toLocaleString('en-US')} SLSH to this business`);
+  const method = await paymentMethod(ctx.db, b.method);
+  const id = newId();
+  const tx = new Tx(ctx.db, ctx.user);
+  tx.run(`INSERT INTO slsh_entries (id, business_id, customer_id, entry_date, kind, amount, method_id, note, created_by, created_at) VALUES (?,?,?,?,'payment',?,?,?,?,?)`,
+    id, business, customer.id, date, amount, method, str(b.note, 'Note', { max: 300 }), ctx.user.id, nowIso());
+  tx.audit('create', 'slsh_payment', id, business, { customer: customer.name, slsh: amount, method });
+  return tx.commit(idemKey(ctx), { id, currency: 'SLSH' });
+}
+
+/** POST /slsh/:id/void { reason } — cancel a Shilling debt or payment entered by mistake. */
+export async function voidSlsh(ctx: Ctx) {
+  const e = await first<any>(ctx.db, 'SELECT e.*, c.name AS customer_name FROM slsh_entries e JOIN customers c ON c.id = e.customer_id WHERE e.id = ?', ctx.params.id);
+  if (!e) throw new HttpError(404, 'Not found');
+  const business = requireBiz(ctx, e.business_id, 'void');
+  if (e.status !== 'completed') throw new HttpError(409, 'Already cancelled');
+  const reason = str(ctx.body.reason, 'Reason', { required: true, max: 300 });
+  await assertDayOpen(ctx.db, business, today());
+  if (e.kind === 'debt') {
+    const owed = await slshOwed(ctx.db, business, e.customer_id);
+    if (owed < e.amount) throw bad(`${e.customer_name} owes only ${owed.toLocaleString('en-US')} SLSH now: cancel the payment first, then this debt`);
+  }
+  const tx = new Tx(ctx.db, ctx.user);
+  tx.run(`UPDATE slsh_entries SET status = 'voided', void_reason = ?, voided_by = ?, voided_at = ? WHERE id = ? AND status = 'completed'`, reason, ctx.user.id, nowIso(), e.id);
+  tx.audit('void', `slsh_${e.kind}`, e.id, business, { reason, slsh: e.amount });
+  return tx.commit(idemKey(ctx), { id: e.id });
 }
 
 /** POST /debts/:id/void { reason } — a debt added by mistake. Only what is still owed can be cancelled. */

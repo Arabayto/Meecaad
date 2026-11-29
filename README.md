@@ -99,6 +99,16 @@ Each business's **Customers & debts** page (fuel: Credit Customers) lists who ow
 - **Statement:** every debt and payment with the running balance, printable. A customer who still owes cannot be deleted.
 - **Bulk upload customers** (every business, *Bulk upload* on the Customers page): an Excel (.xlsx) or CSV file, or rows pasted from Excel / Google Sheets — name, phone, already owes, notes (only the name is needed; columns found by their headings, a title line skipped). Every row is checked on screen (no name, already in your customers — same name and phone —, in the file twice, amount not a number) and only the good rows are saved, in all-or-nothing parts that are safe to retry. *Already owes* is added as an old debt (not a sale).
 
+### Two currencies: dollars (USD) and Shillings (SLSH)
+
+A customer can owe dollars and Shillings at the same time (e.g. $103 and 15,000 SLSH). The two are **two separate debts**: never converted with the rate, never added into one total.
+
+- **Where Shilling debts come from:** *Add debt* → *Shillings (SLSH)*, *Already owes in SLSH* when adding a customer, or the *owes slsh* column in the bulk upload. Sales (and their credit) stay in dollars.
+- **Paying:** *Receive payment* → choose *Dollars* or *Shillings*; each is paid in parts or in full, never more than owed in that currency.
+- **Everywhere both are shown apart:** the customer list (Owes USD / Owes SLSH), the cards on the Customers page, the customer's *Account* (both balances and both lists, each with its own running balance; wrong Shilling entries are cancelled there), dashboards, Reports, the owner overview, and Xisaab Xidh (Shillings collected and added that day, in their own section).
+- **In the books:** dollar debts are in the journal as always. Shilling debts are their own ledger (`slsh_entries`) and are not part of the dollar books, sales or profit. A customer who owes either cannot be deleted.
+- **Exchange rate per business:** each business sets its own *1 USD = ? SLSH* in its **Settings** (store, restaurant and fuel station), with history. It is used for prices and cash typed in Shillings, never to convert debts.
+
 ## Deleting things (products, customers, suppliers)
 
 The books never lose a record, so Delete is safe by design:

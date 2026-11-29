@@ -174,6 +174,34 @@ export const placeholders = (list: unknown[]) => list.map(() => '?').join(',');
  * date on or before the latest closing of the business is locked: a closed
  * day's figures (and every later day's opening balance) can never change.
  */
+/** Whole Somaliland Shillings ("15,000" → 15000). */
+export function shillings(v: unknown, name: string): number {
+  const n = Number(String(v ?? '').replace(/[,\s]/g, '').replace(/slsh$/i, ''));
+  if (!Number.isFinite(n) || n < 1 || n > 1e12 || Math.round(n) !== n) throw bad(`${name}: enter whole Shillings (for example 15,000)`);
+  return n;
+}
+
+/** The business's exchange rate (SLSH for $1) on a day: the newest one set on or before it. */
+export async function rateOf(db: D1Database, business: string, date: string) {
+  const r = await first<{ rate: number }>(db, 'SELECT rate FROM exchange_rates WHERE business_id = ? AND rate_date <= ? ORDER BY rate_date DESC, set_at DESC LIMIT 1', business, date);
+  return r?.rate ?? null;
+}
+
+/** What a customer owes in Shillings to one business (never converted to dollars). */
+export async function slshOwed(db: D1Database, business: string, customer: string) {
+  const r = await first<{ v: number }>(db, `SELECT COALESCE(SUM(CASE kind WHEN 'debt' THEN amount ELSE -amount END), 0) AS v FROM slsh_entries
+    WHERE business_id = ? AND customer_id = ? AND status = 'completed'`, business, customer);
+  return r?.v ?? 0;
+}
+
+/** What customers owe in Shillings, per business: total and how many customers (a separate currency). */
+export function slshTotals(db: D1Database, scope: string[]) {
+  if (!scope.length) return Promise.resolve([] as { business_id: string; total: number; parties: number }[]);
+  return all<{ business_id: string; total: number; parties: number }>(db, `SELECT business_id, SUM(owed) AS total, COUNT(*) AS parties FROM (
+      SELECT business_id, customer_id, SUM(CASE kind WHEN 'debt' THEN amount ELSE -amount END) AS owed FROM slsh_entries
+      WHERE status = 'completed' AND business_id IN (${placeholders(scope)}) GROUP BY business_id, customer_id) WHERE owed <> 0 GROUP BY business_id`, ...scope);
+}
+
 export async function assertDayOpen(db: D1Database, business: string, date: string) {
   const last = await first<{ d: string | null }>(db, `SELECT MAX(entry_date) AS d FROM daily_closings WHERE business_id = ? AND status = 'closed'`, business);
   if (last?.d && date <= last.d) {

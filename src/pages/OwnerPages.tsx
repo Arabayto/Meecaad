@@ -7,7 +7,7 @@
 import { Fragment, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, BarChart3, ChevronRight, Coffee, Fuel, Home, Lightbulb, Printer, RefreshCw, Store } from 'lucide-react';
-import { get, money } from '../api';
+import { get, money, slsh } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { Tabs } from '../components/Tabs';
@@ -46,6 +46,8 @@ export function OwnerOverview() {
   const now = f(period.key, 'all'), before = f(period.vs, 'all');
   const owedBy = (b: string) => d.receivable.find((r: any) => r.business_id === b)?.total ?? 0;
   const owed = sum(d.receivable, 'total');
+  const owedSlshBy = (b: string) => (d.receivableSlsh ?? []).find((r: any) => r.business_id === b)?.total ?? 0;
+  const owedSlsh = sum(d.receivableSlsh ?? [], 'total');   // Shillings: never converted or added to dollars
   const weOwe = sum(d.payable, 'total');
   const methods = [...new Set(d.cash.map((c: any) => c.method_name))] as string[];
   const heldBy = (m: string) => d.cash.filter((c: any) => c.method_name === m).reduce((t: number, c: any) => t + c.balance, 0);
@@ -62,6 +64,7 @@ export function OwnerOverview() {
   if (top && now.revenue > 0 && f(period.key, top.id).revenue > 0 && businesses.length > 1) lines.push(`${businessName(top.id)} brings the most: ${Math.round((f(period.key, top.id).revenue / now.revenue) * 100)}% of all sales.`);
   for (const b of businesses) if (f(period.key, b.id).profit < 0) lines.push(`${businessName(b.id)} is losing money ${period.label.toLowerCase()}: ${money(f(period.key, b.id).profit)} after costs.`);
   if (owed > 0) { const big = [...businesses].sort((a, b) => owedBy(b.id) - owedBy(a.id))[0]; lines.push(`Customers owe you ${money(owed)} in total${big && owedBy(big.id) < owed ? ` — most of it to ${businessName(big.id)} (${money(owedBy(big.id))})` : ''}.`); }
+  if (owedSlsh > 0) lines.push(`Customers also owe you ${slsh(owedSlsh)} in Shillings (kept separate from the dollars).`);
   if (weOwe > 0) lines.push(`You owe suppliers ${money(weOwe)}.`);
 
   return (
@@ -86,7 +89,7 @@ export function OwnerOverview() {
                 <span>Spent</span><span>{money(spent(t))}</span>
                 <span className="kv-total">Profit</span><span className="kv-total" style={{ color: t.profit < 0 ? '#b91c1c' : '#15803d' }}>{money(t.profit)}</span>
               </span>
-              {owedBy(b.id) > 0 && <span className="small muted">Customers owe {money(owedBy(b.id))}</span>}
+              {(owedBy(b.id) > 0 || owedSlshBy(b.id) > 0) && <span className="small muted">Customers owe {money(owedBy(b.id))} · {slsh(owedSlshBy(b.id))}</span>}
             </button>
           );
         })}
@@ -127,7 +130,8 @@ export function OwnerOverview() {
           <div className="kv">
             {methods.map((m) => <Fragment key={m}><span>{m} held</span><span>{money(heldBy(m))}</span></Fragment>)}
             <span className="kv-total">Money held in total</span><span className="kv-total">{money(held)}</span>
-            <span>Customers owe you</span><span>{money(owed)}</span>
+            <span>Customers owe you (USD)</span><span>{money(owed)}</span>
+            <span>Customers owe you (SLSH)</span><span>{slsh(owedSlsh)}</span>
             <span>You owe suppliers</span><span>{money(weOwe)}</span>
           </div>
           <p className="small muted" style={{ marginTop: 8 }}>Money held is what the records show across the businesses.</p>
@@ -168,7 +172,7 @@ export function OwnerReports() {
   const all: any = s?.profit.all ?? { revenue: 0, profit: 0, cogs: 0, expenses: 0, losses: 0, cashDiff: 0 };
   const before: any = ps?.profit.all ?? { revenue: 0, profit: 0, cogs: 0, expenses: 0, losses: 0, cashDiff: 0 };
   const gross = all.revenue - all.cogs;
-  const owedToUs = sum(now.data?.receivable ?? [], 'total'), weOwe = sum(now.data?.payable ?? [], 'total');
+  const owedToUs = sum(now.data?.receivable ?? [], 'total'), owedToUsSlsh = sum(now.data?.receivableSlsh ?? [], 'total'), weOwe = sum(now.data?.payable ?? [], 'total');
   const held = sum(now.data?.cash ?? [], 'balance'), stockValue = sum(now.data?.inventory ?? [], 'value');
   const share = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : '—');
   const top = s ? (s.topProducts as any[]).slice(0, 10) : [];
@@ -199,7 +203,8 @@ export function OwnerReports() {
               <section className="kpi-grid">
                 <Kpi label="Losses & shortages" value={money(all.losses + all.cashDiff)} now={all.losses + all.cashDiff} before={before.losses + before.cashDiff} lowerIsBetter sub="stock losses + cash short" />
                 <Kpi label="Given on credit" value={money(credit.given)} sub={`paid back ${money(credit.collected)}`} />
-                <Kpi label="Customers owe (now)" value={money(owedToUs)} />
+                <Kpi label="Customers owe (now, USD)" value={money(owedToUs)} />
+                <Kpi label="Customers owe (now, SLSH)" value={slsh(owedToUsSlsh)} />
                 <Kpi label="Owed to suppliers (now)" value={money(weOwe)} />
                 <Kpi label="Money held (now)" value={money(held)} sub="cash + mobile, in the records" />
                 <Kpi label="Stock value (now)" value={money(stockValue)} sub="at cost" />

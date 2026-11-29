@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BarChart3, LayoutDashboard, Printer, RefreshCw } from 'lucide-react';
-import { get, money, num } from '../api';
+import { get, money, num, slsh } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { DateRange, ErrorBox, Money, PageHeader, Stat, fmtTime, useLoad } from '../components/ui';
@@ -52,6 +52,7 @@ export function RestaurantDashboard() {
   const count = sum(s?.counts, 'sales');
   const pending = orders.data ?? [];
   const owed = sum(dash.data.receivable, 'total');
+  const owedSlsh = sum(dash.data.receivableSlsh ?? [], 'total');
   const reload = () => { dash.reload(); summary.reload(); orders.reload(); latest.reload(); };
 
   return (
@@ -78,6 +79,7 @@ export function RestaurantDashboard() {
         <button type="button" className="stat stat--link" onClick={() => navigate(path('/customers'))}>
           <span className="stat__label">Customers owe</span>
           <strong className="stat__value">{money(owed)}</strong>
+          <strong className="stat__value" style={{ fontSize: '1.05em' }}>{slsh(owedSlsh)}</strong>
           <span className="stat__sub">{sum(dash.data.receivable, 'parties')} customers · open Customers →</span>
         </button>
         {(s?.methods ?? []).map((m: any) => (

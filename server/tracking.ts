@@ -144,6 +144,16 @@ export async function xisaab(ctx: Ctx) {
       ORDER BY e.created_at, e.id`, business, date),
     all<any>(ctx.db, 'SELECT id, name, active FROM payment_methods ORDER BY sort, name'),
   ]);
+  // Shilling debts of the day (their own currency, not in the dollar figures): added and collected.
+  const slshRows = await all<any>(ctx.db, `SELECT e.id, e.kind, e.amount, e.method_id, e.note, e.created_at, c.name AS customer_name, u.full_name AS by_name
+    FROM slsh_entries e JOIN customers c ON c.id = e.customer_id JOIN users u ON u.id = e.created_by
+    WHERE e.business_id = ? AND e.entry_date = ? AND e.status = 'completed' ORDER BY e.created_at DESC`, business, date);
+  const slsh = {
+    added: slshRows.filter((r) => r.kind === 'debt').reduce((t, r) => t + r.amount, 0),
+    collected: slshRows.filter((r) => r.kind === 'payment').reduce((t, r) => t + r.amount, 0),
+    methods: methods.map((m) => ({ id: m.id, name: m.name, amount: slshRows.filter((r) => r.kind === 'payment' && r.method_id === m.id).reduce((t, r) => t + r.amount, 0) })).filter((m) => m.amount),
+    entries: slshRows,
+  };
   // Sale numbers for the reference column.
   const saleIds = [...new Set(lines.filter((l) => l.ref_type === 'sale').map((l) => l.ref_id))];
   const numbers = new Map<string, number>();
@@ -188,6 +198,7 @@ export async function xisaab(ctx: Ctx) {
       suppliers: sum((t) => t.out - t.in, (t) => t.source === 'suppliers'), count: transactions.length,
     },
     methods: perMethod,
+    slsh,
     transactions: transactions.reverse(),   // newest first
   };
 }

@@ -1,7 +1,7 @@
 // Store sales page (same layout as the pharmacy's): the four figures at the top and the
 // sales records, newest first, one page at a time, with search and filters.
 
-import { all, bad, bizScope, first, placeholders, today, type Ctx } from './lib';
+import { all, bad, bizScope, first, placeholders, rateOf, today, type Ctx } from './lib';
 
 const PAGE = 20;
 /** A real calendar day written YYYY-MM-DD (2026-13-40 is not). */
@@ -25,7 +25,7 @@ export async function stats(ctx: Ctx) {
       WHERE business_id = ? AND entry_date = ? AND status = 'completed'`, business, t),
     first<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM products WHERE business_id = ? AND active = 1 AND deleted_at IS NULL AND kind IN ('item', 'menu')
       AND (track_stock = 0 OR stock_qty > 0)`, business),
-    first<{ rate: number }>(ctx.db, 'SELECT rate FROM exchange_rates WHERE rate_date <= ? ORDER BY rate_date DESC, set_at DESC LIMIT 1', t),
+    rateOf(ctx.db, business, t).then((rate) => ({ rate })),
   ]);
   return { total: total?.n ?? 0, today: day?.n ?? 0, todayRevenue: day?.revenue ?? 0, products: products?.n ?? 0, rate: rate?.rate ?? null };
 }

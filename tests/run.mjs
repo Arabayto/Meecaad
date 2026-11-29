@@ -1210,6 +1210,79 @@ try {
     assert.equal((await sc.call('POST', '/customers/bulk', { business: 'fuel', rows: [{ name: 'Not mine' }] })).status, 403);
   });
 
+  await step('two currencies: a customer owes dollars and Shillings at once, kept apart (never converted or added); each business has its own rate', async () => {
+    // Each business keeps its own exchange rate (the fuel station's was set above).
+    assert.equal((await owner.get('/rates?business=store')).current, null, 'the store has its own rate');
+    await owner.post('/rates', { business: 'store', rate: 11500 });
+    await owner.post('/rates', { business: 'restaurant', rate: '11,700' });
+    assert.deepEqual([(await owner.get('/rates?business=store')).current.rate, (await owner.get('/rates?business=restaurant')).current.rate, (await owner.get('/rates')).current.rate], [11500, 11700, 11900]);
+    assert.equal((await owner.get('/sales/stats?business=store')).rate, 11500, 'the store sale shows its own rate');
+    const sc = client();
+    await sc.post('/auth/login', { username: 'storecash', password: 'store-pass-1' });
+    assert.equal((await sc.call('POST', '/rates', { business: 'store', rate: 1 })).status, 403, 'a cashier cannot change it');
+    assert.equal((await sc.call('POST', '/rates', { business: 'fuel', rate: 12000 })).status, 403, 'nor another business rate');
+
+    for (const b of ['store', 'restaurant', 'fuel']) {
+      const before = (await owner.get(`/tracking/profit?business=${b}&from=${today}&to=${today}`)).totals;
+      const dashBefore = await owner.get(`/dashboard?business=${b}`);
+      const usdBefore = dashBefore.receivable.find((r) => r.business_id === b)?.total ?? 0;
+      // New customer owing $103 and 15,000 SLSH.
+      const id = (await owner.post('/customers', { business: b, name: `Two currencies ${b}`, openingDebt: 10300, openingDebtSlsh: '15,000' })).id;
+      const me = async () => (await owner.get(`/customers?business=${b}`)).find((x) => x.id === id);
+      let c = await me();
+      assert.deepEqual([c.balance, c.balance_slsh], [10300, 15000], `${b}: both, separately`);
+      // A Shilling debt by hand; bad amounts refused.
+      await owner.post(`/customers/${id}/debt`, { business: b, currency: 'SLSH', amount: 5000, note: 'Sugar' });
+      for (const amount of ['', 0, -5, 'abc', 10.5]) assert.equal((await owner.call('POST', `/customers/${id}/debt`, { business: b, currency: 'SLSH', amount })).status, 400, `${b}: SLSH "${amount}"`);
+      c = await me();
+      assert.deepEqual([c.balance, c.balance_slsh], [10300, 20000], `${b}: the dollar debt does not move`);
+      // Paid in parts, each currency on its own: never more than owed in that currency.
+      await owner.post('/money', { type: 'customer_payment', business: b, customer: id, method: 'cash', amount: 8000, currency: 'SLSH' });
+      assert.equal((await owner.call('POST', '/money', { type: 'customer_payment', business: b, customer: id, method: 'cash', amount: 12001, currency: 'SLSH' })).status, 400, `${b}: not more than the Shillings owed`);
+      await owner.post('/money', { type: 'customer_payment', business: b, customer: id, method: 'zaad', amount: 3000 });
+      c = await me();
+      assert.deepEqual([c.balance, c.balance_slsh], [7300, 12000], `${b}: each paid in its own currency`);
+      // The customer's account: both balances and both lists.
+      const acc = await owner.get(`/customers/${id}/statement?business=${b}`);
+      assert.deepEqual([acc.balance, acc.slsh.balance], [7300, 12000], `${b}: account shows both`);
+      assert.deepEqual(acc.slsh.lines.map((l) => [l.kind, l.amount, l.balance]), [['debt', 15000, 15000], ['debt', 5000, 20000], ['payment', 8000, 12000]]);
+      // Cancel: a Shilling payment (the debt comes back), a debt (only while still owed), staff cannot.
+      const pay = acc.slsh.lines[2].id, debt = acc.slsh.lines[1].id;
+      const st = { store: sc }[b];
+      if (st) assert.equal((await st.call('POST', `/slsh/${pay}/void`, { reason: 'x' })).status, 403);
+      await owner.post(`/slsh/${pay}/void`, { reason: 'Typed in dollars by mistake' });
+      assert.equal((await me()).balance_slsh, 20000, `${b}: payment cancelled`);
+      assert.equal((await owner.call('POST', `/slsh/${pay}/void`, { reason: 'again' })).status, 409);
+      await owner.post(`/slsh/${debt}/void`, { reason: 'Double' });
+      assert.equal((await me()).balance_slsh, 15000, `${b}: debt cancelled`);
+      await owner.post('/money', { type: 'customer_payment', business: b, customer: id, method: 'cash', amount: 15000, currency: 'SLSH' });
+      const first = (await owner.get(`/customers/${id}/statement?business=${b}`)).slsh.lines[0].id;
+      assert.equal((await owner.call('POST', `/slsh/${first}/void`, { reason: 'x' })).status, 400, `${b}: paid debt cannot be cancelled`);
+      // Totals: each currency on its own; the books and profit only have dollars.
+      const dash = await owner.get(`/dashboard?business=${b}`);
+      assert.equal(dash.receivable.find((r) => r.business_id === b).total, usdBefore + 7300, `${b}: dollar total unchanged by Shillings`);
+      await owner.post(`/customers/${id}/debt`, { business: b, currency: 'SLSH', amount: 2500 });
+      const slshNow = (await owner.get(`/dashboard?business=${b}`)).receivableSlsh.find((r) => r.business_id === b);
+      assert.ok(slshNow.total >= 2500 && Number.isInteger(slshNow.total), `${b}: Shilling total is its own`);
+      const after = (await owner.get(`/tracking/profit?business=${b}&from=${today}&to=${today}`)).totals;
+      assert.deepEqual([after.revenue, after.profit], [before.revenue, before.profit], `${b}: no sales or profit from debts`);
+      const xs = await owner.get(`/tracking/xisaab?business=${b}&date=${today}`);
+      assert.ok(xs.slsh.collected >= 15000 && xs.slsh.added >= 2500, `${b}: xisaab shows Shillings separately`);
+      // Owes Shillings: cannot be deleted.
+      await owner.post('/money', { type: 'customer_payment', business: b, customer: id, method: 'cash', amount: 7300 });
+      assert.equal((await owner.call('POST', `/customers/${id}/delete`, {})).status, 409, `${b}: still owes Shillings`);
+    }
+    // Store report: both totals, apart.
+    const rep = await owner.get(`/reports/business?business=store&from=${today}&to=${today}`);
+    assert.ok(rep.debtors.slsh.total >= 2500 && rep.debtors.slsh.top.length >= 1, 'store report: Shilling debtors');
+    // Bulk upload: owes USD and owes SLSH, apart.
+    const r = await owner.post('/customers/bulk', { business: 'store', rows: [{ row: 1, name: 'Bulk two', owes: 10300, owesSlsh: '15,000' }, { row: 2, name: 'Bulk slsh only', owesSlsh: 500 }] });
+    assert.equal(r.owedSlsh, 15500);
+    const list = await owner.get('/customers?business=store');
+    assert.deepEqual([list.find((c) => c.id === r.ids[0]).balance, list.find((c) => c.id === r.ids[0]).balance_slsh, list.find((c) => c.id === r.ids[1]).balance_slsh], [10300, 15000, 500]);
+    assert.equal((await owner.call('POST', '/customers/bulk', { business: 'store', rows: [{ name: 'Bad slsh', owesSlsh: '12.5' }] })).status, 400);
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.
@@ -1256,7 +1329,7 @@ try {
     const kept = ['users', 'user_businesses', 'businesses', 'payment_methods', 'app_settings', 'expense_categories', 'restaurant_tables', 'exchange_rates'];
     const before = Object.fromEntries(kept.map((t) => [t, count(t)]));
     const wiped = ['journal_lines', 'journal_entries', 'account_balances', 'daily_totals', 'item_daily', 'sales_daily', 'sale_return_items', 'sale_returns', 'sale_payments',
-      'order_sales', 'sale_items', 'open_order_items', 'open_orders', 'sales', 'purchase_items', 'purchases', 'expenses', 'money_movements', 'customer_debts', 'daily_closing_lines',
+      'order_sales', 'sale_items', 'open_order_items', 'open_orders', 'sales', 'purchase_items', 'purchases', 'expenses', 'money_movements', 'customer_debts', 'slsh_entries', 'daily_closing_lines',
       'daily_closings', 'shift_closing_lines', 'shift_closings', 'period_locks', 'duty_sales', 'duty_shifts', 'fuel_sales', 'fuel_sessions', 'fuel_shift_payments',
       'fuel_shift_readings', 'fuel_shifts', 'tank_dips', 'fuel_stock_log', 'fuel_items', 'fuel_pumps', 'fuel_tanks', 'stock_movements', 'price_changes',
       'product_images', 'products', 'customer_businesses', 'customers', 'supplier_businesses', 'suppliers', 'idempotency_keys', 'login_attempts'];

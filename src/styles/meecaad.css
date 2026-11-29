@@ -328,3 +328,15 @@
 .expiry-bucket--red { border-color: #fecaca; background: #fef2f2; } .expiry-bucket--red strong { color: #b91c1c; }
 .expiry-bucket--yellow { border-color: #fde68a; background: #fffbeb; } .expiry-bucket--yellow strong { color: #92400e; }
 @media (max-width: 640px) { .expiry-buckets { grid-template-columns: 1fr 1fr; } }
+
+/* Two currencies (USD / SLSH): a two-way switch and an amount box with the currency after it. */
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-subtle, #f6f8f6); }
+.seg__btn { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 6px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-weight: 600; color: var(--text-muted); cursor: pointer; }
+.seg__btn--on { background: #fff; color: var(--primary, #0B8F08); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+.seg__sub { font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
+.input-addon { position: relative; }
+.input-addon .form-input { padding-right: 58px; }
+.input-addon__suffix { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 12px; font-weight: 700; color: var(--text-muted); pointer-events: none; }
+/* Phones: drop a less important column so what matters (both currencies) stays on screen. */
+.show-sm { display: none; }
+@media (max-width: 640px) { .hide-sm { display: none !important; } .show-sm { display: block; } }

@@ -36,6 +36,9 @@ const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' 
 export const money = (c: number | null | undefined) => usd.format((c ?? 0) / 100 || 0);
 export const toCents = (v: string | number) => Math.round(Number(String(v).replace(/,/g, '')) * 100) || 0;
 export const fromCents = (c: number) => (c / 100).toFixed(2);
+// Somaliland Shillings: whole numbers, their own currency (never converted to or added with dollars).
+export const slsh = (n: number | null | undefined) => `${Math.round(n ?? 0).toLocaleString('en-US')} SLSH`;
+export const toShillings = (v: string | number) => Math.round(Number(String(v).replace(/[,\s]/g, ''))) || 0;
 export const num = (n: number | null | undefined, digits = 3) => Number((n ?? 0).toFixed(digits)).toLocaleString('en-US');
 
 // Last answer of every screen request this session (see useLoad). Opening a screen again

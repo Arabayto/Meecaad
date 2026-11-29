@@ -6,7 +6,7 @@
 // on credit. Any gap is a visible shortage/overage that needs a reason.
 
 import {
-  HttpError, Tx, all, assertDayOpen, bad, bizScope, cents, entryDate, first, idemKey, newId, nowIso, paymentMethod, partyIn, qty, requireBiz, round3, str, today,
+  BUSINESSES, HttpError, Tx, all, assertDayOpen, bad, bizScope, cents, entryDate, first, idemKey, newId, nowIso, paymentMethod, partyIn, qty, requireBiz, round3, str, today,
   type Ctx, type Line,
 } from './lib';
 
@@ -226,23 +226,26 @@ export function rateOn(rates: { rate_date: string; rate: number; set_at: string 
   return best?.rate ?? null;
 }
 
+/** GET /rates?business (fuel when not given) — each business keeps its own rate. */
 export async function getRates(ctx: Ctx) {
-  bizScope(ctx, 'fuel');
+  const business = String(ctx.url.searchParams.get('business') || 'fuel');
+  if (!BUSINESSES.includes(business)) throw bad('Choose a business');
+  bizScope(ctx, business);
   const history = await all<any>(ctx.db, `SELECT r.id, r.rate_date, r.rate, r.set_at, u.full_name AS set_by_name FROM exchange_rates r JOIN users u ON u.id = r.set_by
-                                          ORDER BY r.rate_date DESC, r.set_at DESC LIMIT 60`);
+                                          WHERE r.business_id = ? ORDER BY r.rate_date DESC, r.set_at DESC LIMIT 60`, business);
   const t = today();
   const current = history.find((r) => r.rate_date <= t) ?? null;   // newest first, so the first one on or before today
   return { today: t, current, setToday: current?.rate_date === t, history };
 }
 
 export async function setRate(ctx: Ctx) {
-  const business = requireBiz(ctx, 'fuel', 'catalog');
+  const business = requireBiz(ctx, ctx.body.business || 'fuel', 'catalog');
   const rate = Math.round(Number(String(ctx.body.rate ?? '').replace(/,/g, '')) * 100) / 100;
   if (!Number.isFinite(rate) || rate < 1 || rate > 10_000_000) throw bad('Enter how many Somaliland Shillings equal $1 (for example 11,900)');
   const date = entryDate(ctx.body.date);
   const id = newId();
   const tx = new Tx(ctx.db, ctx.user);
-  tx.run('INSERT INTO exchange_rates (id, rate_date, rate, set_by, set_at) VALUES (?,?,?,?,?)', id, date, rate, ctx.user.id, nowIso());
+  tx.run('INSERT INTO exchange_rates (id, rate_date, rate, set_by, set_at, business_id) VALUES (?,?,?,?,?,?)', id, date, rate, ctx.user.id, nowIso(), business);
   tx.audit('set_rate', 'exchange_rate', id, business, { date, rate });
   return tx.commit(idemKey(ctx), { id, rate });
 }

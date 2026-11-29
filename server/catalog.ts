@@ -2,9 +2,9 @@
 
 import {
   HttpError, Tx, all, bad, bizScope, bool, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, placeholders, qty, requireBiz, round3, str,
-  assertDayOpen, today, BUSINESSES, type Ctx, type Perm,
+  assertDayOpen, today, shillings, slshOwed, BUSINESSES, type Ctx, type Perm,
 } from './lib';
-import { addManualDebt } from './ops';
+import { addManualDebt, addSlshDebt } from './ops';
 
 // The restaurant sells menu items only (no ingredient stock).
 const KINDS: Record<string, string[]> = { restaurant: ['menu'], store: ['item'], fuel: ['fuel'] };
@@ -428,6 +428,13 @@ function party(kind: 'customer' | 'supplier') {
            AND c.deleted_at IS ${ctx.url.searchParams.get('deleted') === '1' ? 'NOT NULL' : 'NULL'}
          ORDER BY c.active DESC, c.name`, ...scope, ...scope);
       for (const r of rows) r.businesses = String(r.business_list ?? '').split(',').filter(Boolean);
+      // Customers: what they owe in Shillings too, kept apart (never converted or added to the dollars).
+      if (kind === 'customer' && rows.length) {
+        const slsh = await all<any>(ctx.db, `SELECT customer_id, SUM(CASE kind WHEN 'debt' THEN amount ELSE -amount END) AS owed, MAX(entry_date) AS last
+          FROM slsh_entries WHERE status = 'completed' AND business_id IN (${placeholders(scope)}) GROUP BY customer_id`, ...scope);
+        const by = new Map(slsh.map((x) => [x.customer_id, x]));
+        for (const r of rows) { r.balance_slsh = by.get(r.id)?.owed ?? 0; r.last_slsh = by.get(r.id)?.last ?? null; }
+      }
       return rows;
     },
     async create(ctx: Ctx) {
@@ -440,6 +447,13 @@ function party(kind: 'customer' | 'supplier') {
       tx.run(`INSERT INTO ${links} (${col}, business_id) VALUES (?,?)`, id, business);
       tx.audit('create', kind, id, business, { name: ctx.body.name });
       // A new customer who already owes money (an old debt): added with them, in the same save.
+      if (kind === 'customer' && Number(String(ctx.body.openingDebtSlsh ?? '').replace(/,/g, '')) > 0) {
+        requireBiz(ctx, business, business === 'fuel' ? 'fuel' : 'sell');
+        const date = entryDate(ctx.body.date);
+        await assertDayOpen(ctx.db, business, date);
+        addSlshDebt(tx, { id: newId(), business, customer: { id, name: String(ctx.body.name).trim() }, date,
+          amount: shillings(ctx.body.openingDebtSlsh, 'Already owes (SLSH)'), note: str(ctx.body.debtNote, 'What is it for', { max: 300 }) ?? 'Old debt', userId: ctx.user.id });
+      }
       if (kind === 'customer' && Number(ctx.body.openingDebt) > 0) {
         requireBiz(ctx, business, business === 'fuel' ? 'fuel' : 'sell');
         const date = entryDate(ctx.body.date);
@@ -468,7 +482,7 @@ function party(kind: 'customer' | 'supplier') {
         if (!next.length) throw bad('Choose at least one business');
         for (const gone of linked.filter((x) => !next.includes(x))) {
           const owed = await first<{ v: number }>(ctx.db, `SELECT COALESCE(SUM(balance), 0) AS v FROM account_balances WHERE business_id = ? AND account = '${account}' AND ${col} = ?`, gone, c.id);
-          if (owed?.v) throw bad(`Cannot remove it from ${gone}: there is still a balance there`);
+          if (owed?.v || (kind === 'customer' && await slshOwed(ctx.db, gone, c.id))) throw bad(`Cannot remove it from ${gone}: there is still a balance there`);
           tx.run(`DELETE FROM ${links} WHERE ${col} = ? AND business_id = ?`, c.id, gone);
         }
         for (const add of next.filter((x) => !linked.includes(x))) tx.run(`INSERT INTO ${links} (${col}, business_id) VALUES (?,?)`, c.id, add);
@@ -487,12 +501,16 @@ function party(kind: 'customer' | 'supplier') {
       if (!linked.some((b) => ctx.user.businesses.includes(b) && mayManage(ctx, b))) throw new HttpError(404, 'Not found');
       if (c.deleted_at) throw new HttpError(409, 'Already deleted');
       const owed = await first<{ v: number }>(ctx.db, `SELECT COALESCE(SUM(balance), 0) AS v FROM account_balances WHERE account = '${account}' AND ${col} = ?`, c.id);
+      if (kind === 'customer') {
+        const s = await first<{ v: number }>(ctx.db, `SELECT COALESCE(SUM(CASE kind WHEN 'debt' THEN amount ELSE -amount END), 0) AS v FROM slsh_entries WHERE customer_id = ? AND status = 'completed'`, c.id);
+        if (s?.v) throw new HttpError(409, `${c.name} still owes ${s.v.toLocaleString('en-US')} SLSH. Collect it (or record the payment) before deleting.`);
+      }
       if (owed?.v) {
         const amount = (Math.abs(owed.v) / 100).toFixed(2);
         throw new HttpError(409, kind === 'customer' ? `${c.name} still owes ${amount}. Collect it (or record the payment) before deleting.` : `We still owe ${c.name} ${amount}. Pay it before deleting.`);
       }
       const refs = kind === 'customer'
-        ? ['sales', 'money_movements', 'customer_debts', 'fuel_shift_payments', 'journal_lines', 'fuel_sales', 'duty_sales']
+        ? ['sales', 'money_movements', 'customer_debts', 'slsh_entries', 'fuel_shift_payments', 'journal_lines', 'fuel_sales', 'duty_sales']
         : ['purchases', 'expenses', 'money_movements', 'journal_lines', 'fuel_stock_log'];
       const used = await first<{ n: number }>(ctx.db, `SELECT ${refs.map((t) => `(SELECT COUNT(*) FROM ${t} WHERE ${col} = ?1)`).join(' + ')} AS n`, c.id);
       const tx = new Tx(ctx.db, ctx.user);
@@ -530,7 +548,14 @@ function party(kind: 'customer' | 'supplier') {
          ORDER BY l.entry_date, e.created_at, l.id`, c.id, ...scope);
       let running = 0;
       for (const l of lines) l.balance = running += l.amount;
-      return { [kind]: c, lines, balance: running };
+      if (kind !== 'customer') return { [kind]: c, lines, balance: running };
+      // The Shilling account: its own lines and running balance (cancelled entries shown, not counted).
+      const sl = await all<any>(ctx.db, `SELECT e.id, e.entry_date, e.business_id, e.kind, e.amount, e.note, e.status, e.void_reason, e.created_at, pm.name AS method_name
+        FROM slsh_entries e LEFT JOIN payment_methods pm ON pm.id = e.method_id
+        WHERE e.customer_id = ? AND e.business_id IN (${placeholders(scope)}) ORDER BY e.entry_date, e.created_at`, c.id, ...scope);
+      let s = 0;
+      for (const l of sl) { if (l.status === 'completed') s += l.kind === 'debt' ? l.amount : -l.amount; l.balance = s; }
+      return { [kind]: c, lines, balance: running, slsh: { lines: sl, balance: s } };
     },
   };
 }
@@ -558,19 +583,23 @@ async function bulkCreateCustomers(ctx: Ctx) {
     if (existing.has(key)) throw new HttpError(409, `${at}: “${name}” is already in your customers`);
     if (seen.has(key)) throw bad(`${at}: “${name}” is in the file twice`);
     seen.add(key);
-    const owes = r.owes === undefined || r.owes === null || r.owes === '' || Number(r.owes) === 0 ? 0 : cents(r.owes, `${at}: already owes`, { min: 1 });
-    return { id: newId(), name, phone, notes: str(r.notes, `${at}: notes`, { max: 500 }), owes };
+    const owes = r.owes === undefined || r.owes === null || r.owes === '' || Number(r.owes) === 0 ? 0 : cents(r.owes, `${at}: already owes (USD)`, { min: 1 });
+    const blank = (v: unknown) => v === undefined || v === null || String(v).trim() === '' || Number(String(v).replace(/,/g, '')) === 0;
+    const owesSlsh = blank(r.owesSlsh) ? 0 : shillings(r.owesSlsh, `${at}: already owes (SLSH)`);
+    return { id: newId(), name, phone, notes: str(r.notes, `${at}: notes`, { max: 500 }), owes, owesSlsh };
   });
-  if (items.some((i: any) => i.owes > 0)) await assertDayOpen(ctx.db, business, date);
+  if (items.some((i: any) => i.owes > 0 || i.owesSlsh > 0)) await assertDayOpen(ctx.db, business, date);
   const tx = new Tx(ctx.db, ctx.user);
   for (const it of items) {
     tx.run('INSERT INTO customers (id, name, phone, notes, created_at, created_by) VALUES (?,?,?,?,?,?)', it.id, it.name, it.phone, it.notes, nowIso(), ctx.user.id);
     tx.run('INSERT INTO customer_businesses (customer_id, business_id) VALUES (?,?)', it.id, business);
     if (it.owes > 0) addManualDebt(tx, { id: newId(), business, customer: { id: it.id, name: it.name }, date, amount: it.owes, note: 'Old debt (bulk upload)', userId: ctx.user.id });
+    if (it.owesSlsh > 0) addSlshDebt(tx, { id: newId(), business, customer: { id: it.id, name: it.name }, date, amount: it.owesSlsh, note: 'Old debt (bulk upload)', userId: ctx.user.id });
   }
   const owed = items.reduce((t: number, i: any) => t + i.owes, 0);
+  const owedSlsh = items.reduce((t: number, i: any) => t + i.owesSlsh, 0);
   tx.audit('bulk_create', 'customer', items[0].id, business, { count: items.length, names: items.map((i: any) => i.name), owed });
-  return tx.commit(idemKey(ctx), { count: items.length, owed, ids: items.map((i: any) => i.id) });
+  return tx.commit(idemKey(ctx), { count: items.length, owed, owedSlsh, ids: items.map((i: any) => i.id) });
 }
 export const customers = { ...party('customer'), bulk: bulkCreateCustomers };
 export const suppliers = party('supplier');

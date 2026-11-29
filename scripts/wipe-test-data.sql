@@ -47,6 +47,7 @@ DELETE FROM purchases;
 DELETE FROM expenses;
 DELETE FROM money_movements;
 DELETE FROM customer_debts;
+DELETE FROM slsh_entries;
 DELETE FROM daily_closing_lines;
 DELETE FROM daily_closings;
 DELETE FROM shift_closing_lines;

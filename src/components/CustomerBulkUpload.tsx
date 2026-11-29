@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Download, Upload } from 'lucide-react';
-import { money, post, toCents } from '../api';
+import { money, post, slsh, toCents, toShillings } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Modal } from './Modal';
@@ -8,12 +8,12 @@ import { fileText, parseTable } from './ProductBulkUpload';
 
 /**
  * Customers from an Excel (.xlsx) or CSV file, or rows copied from Excel / Google Sheets:
- * name, phone, already owes (an old debt), notes — only the name is needed.
+ * name, phone, already owes in USD, already owes in SLSH (old debts, kept apart), notes — only the name is needed.
  * Checked on screen first; the good rows are saved in parts of 20 (each all-or-nothing, safe to retry).
  */
-interface Row { row: number; name: string; phone: string; owes: string; notes: string; problem?: string }
+interface Row { row: number; name: string; phone: string; owes: string; owesSlsh: string; notes: string; problem?: string }
 
-const TEMPLATE = 'name,phone,already owes,notes\nCali Xasan,063 444 1122,45.00,Old notebook\nHodan Axmed,065 222 3344,,\nFaarax Cumar,,12.50,Pays on Fridays\n';
+const TEMPLATE = 'name,phone,owes usd,owes slsh,notes\nCali Xasan,063 444 1122,103.00,15000,Old notebook\nHodan Axmed,065 222 3344,,,\nFaarax Cumar,,12.50,,Pays on Fridays\n';
 const CHUNK = 20;
 const keyOf = (name: string, phone: string | null | undefined) => `${name.trim().toLowerCase()}|${String(phone ?? '').replace(/\D/g, '')}`;
 const amountText = (v: string) => {
@@ -23,7 +23,7 @@ const amountText = (v: string) => {
 };
 const HEADERS: [keyof Row, RegExp][] = [
   ['name', /^(name|customer|client|magac)/i], ['phone', /(phone|mobile|tel|number|lambar)/i],
-  ['owes', /(owe|debt|balance|amount|deyn|lacag)/i], ['notes', /(note|comment|faahfaahin)/i],
+  ['owesSlsh', /(slsh|shilling|sh\.?so|shl)/i], ['owes', /(owe|debt|balance|amount|deyn|lacag|usd|dollar|\$)/i], ['notes', /(note|comment|faahfaahin)/i],
 ];
 
 function readRows(text: string, existing: { name: string; phone?: string | null }[]): Row[] {
@@ -31,7 +31,7 @@ function readRows(text: string, existing: { name: string; phone?: string | null 
   if (!table.length) return [];
   const head = table[0].map((c) => c.toLowerCase());
   const hasHeader = head.some((h) => /name|customer|phone|owe|debt|magac/.test(h)) && !head.some((h) => amountText(h));
-  const col: Record<string, number> = { name: 0, phone: 1, owes: 2, notes: 3 };
+  const col: Record<string, number> = { name: 0, phone: 1, owes: 2, owesSlsh: 3, notes: 4 };
   if (hasHeader) {
     for (const k of Object.keys(col)) col[k] = -1;
     head.forEach((h, i) => {
@@ -42,16 +42,18 @@ function readRows(text: string, existing: { name: string; phone?: string | null 
   const seen = new Set<string>();
   return table.slice(hasHeader ? 1 : 0).map((cells, i) => {
     const get = (k: string) => (col[k] >= 0 ? cells[col[k]] ?? '' : '');
-    const r: Row = { row: i + 1, name: get('name').trim(), phone: get('phone').trim(), owes: get('owes'), notes: get('notes').trim() };
+    const r: Row = { row: i + 1, name: get('name').trim(), phone: get('phone').trim(), owes: get('owes'), owesSlsh: get('owesSlsh'), notes: get('notes').trim() };
     const owes = amountText(r.owes);
+    const owesSlsh = amountText(r.owesSlsh);
     const key = keyOf(r.name, r.phone);
     if (!r.name) r.problem = 'No name';
     else if (r.name.length > 120) r.problem = 'Name is too long';
     else if (r.phone.length > 40) r.problem = 'Phone is too long';
     else if (have.has(key)) r.problem = 'Already in your customers';
     else if (seen.has(key)) r.problem = 'In the file twice';
-    else if (owes === null) r.problem = `Already owes “${r.owes}” is not a number`;
-    if (!r.problem) { seen.add(key); r.owes = owes ?? ''; }
+    else if (owes === null) r.problem = `Owes USD “${r.owes}” is not a number`;
+    else if (owesSlsh === null || (owesSlsh && !/^\d+$/.test(owesSlsh))) r.problem = `Owes SLSH “${r.owesSlsh}” is not a whole number`;
+    if (!r.problem) { seen.add(key); r.owes = owes ?? ''; r.owesSlsh = owesSlsh ?? ''; }
     return r;
   });
 }
@@ -69,6 +71,7 @@ export function CustomerBulkUpload({ existing, onClose, onSaved }: { existing: {
   const good = rows.filter((r) => !r.problem && !savedRows.has(r.row));
   const bad = rows.filter((r) => r.problem && !savedRows.has(r.row));
   const owed = good.reduce((s, r) => s + toCents(r.owes || '0'), 0);
+  const owedSlsh = good.reduce((s, r) => s + toShillings(r.owesSlsh || '0'), 0);
 
   const download = () => {
     const a = document.createElement('a');
@@ -92,7 +95,7 @@ export function CustomerBulkUpload({ existing, onClose, onSaved }: { existing: {
         const key = `${uploadId}-${part[0].row}-${part[part.length - 1].row}-${part.length}`;
         await post('/customers/bulk', {
           business, date: today,
-          rows: part.map((r) => ({ row: r.row, name: r.name, phone: r.phone, notes: r.notes, owes: r.owes ? toCents(r.owes) : 0 })),
+          rows: part.map((r) => ({ row: r.row, name: r.name, phone: r.phone, notes: r.notes, owes: r.owes ? toCents(r.owes) : 0, owesSlsh: r.owesSlsh ? toShillings(r.owesSlsh) : 0 })),
         }, key);
         part.forEach((r) => done.add(r.row));
         setSavedRows(new Set(done));
@@ -117,9 +120,9 @@ export function CustomerBulkUpload({ existing, onClose, onSaved }: { existing: {
       </>}>
       <div className="form-stack">
         <div className="bulk-steps">
-          <div><strong>1.</strong> Columns: <strong>name</strong>, phone, already owes, notes (only the name is needed). <button type="button" className="btn btn-ghost btn-xs" onClick={download}><Download size={13} /> Download template</button></div>
+          <div><strong>1.</strong> Columns: <strong>name</strong>, phone, owes USD, owes SLSH, notes (only the name is needed). <button type="button" className="btn btn-ghost btn-xs" onClick={download}><Download size={13} /> Download template</button></div>
           <div><strong>2.</strong> Choose the Excel (.xlsx) or CSV file — or copy the rows from Excel / Google Sheets and paste them below.</div>
-          <div className="small muted">"Already owes" is an old debt: it is added to what the customer owes, not counted as a sale.</div>
+          <div className="small muted">Owes USD and owes SLSH are old debts, kept as two separate debts (never converted). They are not counted as sales.</div>
         </div>
         <div className="row">
           <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
@@ -128,7 +131,7 @@ export function CustomerBulkUpload({ existing, onClose, onSaved }: { existing: {
           </label>
           {fileName && <span className="small muted">{fileName}</span>}
         </div>
-        <textarea className="form-textarea bulk-paste" rows={5} value={text} placeholder={'name, phone, already owes, notes\nCali Xasan, 063 444 1122, 45'}
+        <textarea className="form-textarea bulk-paste" rows={5} value={text} placeholder={'name, phone, owes usd, owes slsh, notes\nCali Xasan, 063 444 1122, 103, 15000'}
           onChange={(e) => { setText(e.target.value); setFileName(''); setSavedRows(new Set()); setFailed(''); }} aria-label="Rows" />
         {rows.length > 0 && (
           <>
@@ -136,12 +139,12 @@ export function CustomerBulkUpload({ existing, onClose, onSaved }: { existing: {
               <span className="pill pill--ok">{good.length} ready</span>
               {bad.length > 0 && <span className="pill pill--bad">{bad.length} with a problem (not added)</span>}
               {savedRows.size > 0 && <span className="pill">{savedRows.size} saved</span>}
-              {owed > 0 && <span className="small muted">Old debts {money(owed)}</span>}
+              {(owed > 0 || owedSlsh > 0) && <span className="small muted">Old debts {money(owed)} · {slsh(owedSlsh)}</span>}
             </div>
             {failed && <div className="mc-error">{failed}. Fix the row and press Add again — rows already saved are not sent twice.</div>}
             <div className="table-wrap bulk-preview">
               <table>
-                <thead><tr><th>#</th><th>Name</th><th>Phone</th><th className="num">Already owes</th><th>Notes</th><th></th></tr></thead>
+                <thead><tr><th>#</th><th>Name</th><th>Phone</th><th className="num">Owes USD</th><th className="num">Owes SLSH</th><th>Notes</th><th></th></tr></thead>
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.row} className={savedRows.has(r.row) ? 'bulk-row--saved' : r.problem ? 'bulk-row--bad' : ''}>
@@ -149,6 +152,7 @@ export function CustomerBulkUpload({ existing, onClose, onSaved }: { existing: {
                       <td><strong>{r.name || '—'}</strong></td>
                       <td className="small">{r.phone}</td>
                       <td className="num">{r.problem ? r.owes : r.owes ? money(toCents(r.owes)) : '—'}</td>
+                      <td className="num">{r.problem ? r.owesSlsh : r.owesSlsh ? slsh(toShillings(r.owesSlsh)) : '—'}</td>
                       <td className="small">{r.notes}</td>
                       <td className="small">{savedRows.has(r.row) ? 'Saved' : r.problem ? <span className="pos-out">{r.problem}</span> : 'OK'}</td>
                     </tr>

@@ -5,7 +5,7 @@
 //   money. The owner and managers see what is happening live, per salesman and
 //   per shift, with simple totals for decisions.
 
-import { HttpError, Tx, addDays, all, assertDayOpen, bad, bizScope, can, cents, first, idemKey, newId, nowIso, partyIn, paymentMethod, qty, requireBiz, round3, str, today, type Ctx } from './lib';
+import { HttpError, Tx, addDays, all, assertDayOpen, bad, bizScope, can, cents, first, idemKey, newId, nowIso, partyIn, paymentMethod, qty, rateOf, requireBiz, round3, str, today, type Ctx } from './lib';
 
 const B = 'fuel';
 const EAT = 3 * 3600_000;   // Hargeisa time = UTC+3
@@ -107,8 +107,7 @@ async function salesOf(db: D1Database, shiftId: string) {
 }
 
 async function currentRate(db: D1Database) {
-  const r = await first<{ rate: number }>(db, 'SELECT rate FROM exchange_rates WHERE rate_date <= ? ORDER BY rate_date DESC, set_at DESC LIMIT 1', today());
-  return r?.rate ?? null;
+  return rateOf(db, 'fuel', today());
 }
 
 /**
@@ -314,7 +313,7 @@ export async function summary(ctx: Ctx) {
     first<any>(ctx.db, `SELECT COALESCE(SUM(amount), 0) AS sold, COALESCE(SUM(CASE WHEN customer_id IS NOT NULL THEN amount END), 0) AS debts FROM duty_sales
       WHERE business_id = ? AND status = 'completed' AND entry_date BETWEEN ? AND ?`, B, pFrom, pTo),
     first<any>(ctx.db, `SELECT COUNT(*) AS n FROM duty_shifts WHERE business_id = ? AND entry_date BETWEEN ? AND ?`, B, pFrom, pTo),
-    all(ctx.db, 'SELECT rate_date, rate, set_at FROM exchange_rates WHERE rate_date <= ?', to),
+    all(ctx.db, "SELECT rate_date, rate, set_at FROM exchange_rates WHERE business_id = 'fuel' AND rate_date <= ?", to),
     all<any>(ctx.db, `SELECT COALESCE(f.item_name, 'Other (no item)') AS name, i.unit, COUNT(*) AS n, ROUND(COALESCE(SUM(f.qty), 0), 3) AS qty, SUM(f.amount) AS amount,
         SUM(ROUND(COALESCE(f.qty, 0) * COALESCE(f.unit_cost, 0))) AS cost FROM duty_sales f LEFT JOIN fuel_items i ON i.id = f.item_id
       WHERE f.business_id = ? AND f.status = 'completed' AND f.entry_date BETWEEN ? AND ? GROUP BY COALESCE(f.item_name, 'Other (no item)') ORDER BY amount DESC`, B, from, to),

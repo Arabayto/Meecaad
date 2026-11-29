@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Coffee, Fuel, LayoutDashboard, RefreshCw, Store } from 'lucide-react';
-import { get, money } from '../api';
+import { get, money, slsh } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { BizTag, ErrorBox, Money, PageHeader, Stat, fmtTime, useLoad } from '../components/ui';
@@ -50,6 +50,7 @@ export function DashboardPage() {
   const sumBy = (rows: any[], field = 'total') => rows.reduce((s, r) => s + (r[field] ?? 0), 0);
   const cashTotal = sumBy(d.cash, 'balance');
   const owedToUs = sumBy(d.receivable);
+  const owedSlsh = sumBy(d.receivableSlsh ?? []);   // Shillings: a separate total, never converted
   const weOwe = sumBy(d.payable);
   const stockValue = sumBy(d.inventory, 'value');
   const flow = d.flow.filter((f: any) => !INTERNAL.includes(f.entry_type));
@@ -87,7 +88,8 @@ export function DashboardPage() {
 
       <section className="stat-grid">
         <Stat label="Money available now" value={money(cashTotal)} tone={cashTotal < 0 ? 'red' : undefined} sub="Cash + mobile money, all accounts" />
-        <Stat label="Customers owe us" value={money(owedToUs)} sub={`${sumBy(d.receivable, 'parties')} customers`} />
+        <Stat label="Customers owe us (USD)" value={money(owedToUs)} sub={`${sumBy(d.receivable, 'parties')} customers`} />
+        <Stat label="Customers owe us (SLSH)" value={slsh(owedSlsh)} sub={`${sumBy(d.receivableSlsh ?? [], 'parties')} customers`} />
         <Stat label="We owe suppliers" value={money(weOwe)} sub={`${sumBy(d.payable, 'parties')} suppliers`} />
         <Stat label="Stock value (at cost)" value={money(stockValue)} />
         <Stat label="Money received today" value={money(moneyIn)}
@@ -118,7 +120,8 @@ export function DashboardPage() {
                 <Trend now={t.revenue} before={y.revenue} label={period.vsLabel} />
                 <div className="kv">
                   {cash.map((c: any) => <Fragment key={c.method_id}><span>{c.method_name}</span><span><Money c={c.balance} /></span></Fragment>)}
-                  <span>Customers owe</span><span>{money(d.receivable.find((r: any) => r.business_id === b.id)?.total)}</span>
+                  <span>Customers owe (USD)</span><span>{money(d.receivable.find((r: any) => r.business_id === b.id)?.total)}</span>
+                  <span>Customers owe (SLSH)</span><span>{slsh((d.receivableSlsh ?? []).find((r: any) => r.business_id === b.id)?.total)}</span>
                   <span>Owed to suppliers</span><span>{money(d.payable.find((r: any) => r.business_id === b.id)?.total)}</span>
                   {b.kind !== 'restaurant' && <><span>Last daily closing</span><span>{last ?? 'Never'}</span></>}
                 </div>

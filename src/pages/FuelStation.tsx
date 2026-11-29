@@ -8,13 +8,14 @@
 import { Fragment, useState } from 'react';
 import { BarChart3, ClipboardCheck, Clock, Fuel, History, Home, Lightbulb, Play, Printer, RefreshCw, Settings } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { get, money, patch, post, toCents } from '../api';
+import { get, money, patch, post, slsh as fmtSlsh, toCents } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { Tabs } from '../components/Tabs';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { ExpenseCategories } from '../components/ExpenseCategories';
+import { RateSettings } from '../components/RateSettings';
 import { DateRange, ErrorBox, Field, MoneyInput, PageHeader, PartySelect, ReasonModal, Stat, addDays, fmtClock, fmtDuration, fmtTime, useFilters, useLoad, usePolling, useSubmit } from '../components/ui';
 
 /** "14,280,000 SLSH" for an amount in cents at a rate (SLSH per $1), or null when there is no rate. */
@@ -399,6 +400,7 @@ export function FuelDashboard() {
   const overdue = live.filter((x) => x.overdue).length;
   const owed = (cust.data ?? []).filter((c: any) => c.balance > 0).sort((a: any, b: any) => b.balance - a.balance);
   const owedTotal = owed.reduce((s: number, c: any) => s + c.balance, 0);
+  const owedSlsh = (cust.data ?? []).reduce((s: number, c: any) => s + (c.balance_slsh > 0 ? c.balance_slsh : 0), 0);   // its own total
   const balances = dash.data.cash.filter((c: any) => c.business_id === 'fuel');
   const alerts = dash.data.alerts.filter((a: any) => a.business === 'fuel').slice(0, 6);
   const maxDay = Math.max(1, ...S.days.map((x: any) => x.sold));
@@ -428,6 +430,7 @@ export function FuelDashboard() {
         </button>
         <button type="button" className="stat stat--link" onClick={() => navigate(path('/customers'))}>
           <span className="stat__label">Customers owe</span><strong className="stat__value">{money(owedTotal)}</strong>
+          <strong className="stat__value" style={{ fontSize: '1.05em' }}>{fmtSlsh(owedSlsh)}</strong>
           <span className="stat__sub">{owed.length} {owed.length === 1 ? 'customer' : 'customers'} · open Credit Customers →</span>
         </button>
         <Stat label="Average per shift (7 days)" value={money(S.shifts ? Math.round(S.total.sold / S.shifts) : 0)} sub={`${S.shifts} shifts · ${rate ? rateText(rate) : 'set the exchange rate in Settings'}`} />
@@ -625,7 +628,7 @@ export function FuelSettings() {
     <div className="module-page">
       <PageHeader icon={<Settings size={22} />} title="Settings" subtitle="Exchange rate, shift times and expense categories" />
       <div className="panel" style={{ paddingBottom: 0 }}><Tabs tabs={[{ key: 'rate', label: 'Exchange rate' }, { key: 'times', label: 'Shift times' }, { key: 'cats', label: 'Expense categories' }]} activeTab={tab} onTabChange={setTab} /></div>
-      {tab === 'rate' ? <RateSettings /> : tab === 'times' ? <ShiftTimes /> : <ExpenseCategories business="fuel" />}
+      {tab === 'rate' ? <RateSettings business="fuel" /> : tab === 'times' ? <ShiftTimes /> : <ExpenseCategories business="fuel" />}
     </div>
   );
 }
@@ -660,44 +663,3 @@ function ShiftTimes() {
   );
 }
 
-function RateSettings() {
-  const { today } = useAuth();
-  const rates = useLoad(() => get('/rates'), []);
-  const [rate, setRate] = useState('');
-  const [date, setDate] = useState(today);
-  const { run, busy } = useSubmit();
-  const cur = rates.data?.current;
-  const value = Number(rate.replace(/,/g, ''));
-  const save = async () => {
-    if (await run((key) => post('/rates', { rate: value, date }, key), 'Exchange rate saved')) { setRate(''); rates.reload(); }
-  };
-  return (
-    <div className="form-stack">
-      <div className="panel form-stack">
-        <div className="panel__header"><div><p>Somaliland Shillings per US dollar</p><h2>{cur ? rateText(cur.rate) : 'Not set yet'}</h2></div></div>
-        {cur && <p className="small muted" style={{ margin: 0 }}>In force since {cur.rate_date} · set by {cur.set_by_name}</p>}
-        {rates.data && !rates.data.setToday && <div className="mc-warn">Today's rate is not set. Enter it below.</div>}
-        <div className="form-row-3">
-          <Field label="$1 equals (SLSH)"><input className="form-input" inputMode="decimal" value={rate} placeholder="e.g. 11,900" onChange={(e) => setRate(e.target.value.replace(/[^0-9.,]/g, ''))} /></Field>
-          <Field label="From date"><input type="date" className="form-input" value={date} max={today} onChange={(e) => setDate(e.target.value)} /></Field>
-          <Field label=" "><button type="button" className="btn btn-primary" disabled={busy || !(value >= 1)} onClick={save}>Save rate</button></Field>
-        </div>
-        {value >= 1 && <p className="small muted" style={{ margin: 0 }}>Example: $100 = {Math.round(value * 100).toLocaleString('en-US')} SLSH · 1,000,000 SLSH = {money(Math.round((1_000_000 / value) * 100))}</p>}
-        <p className="small muted" style={{ margin: 0 }}>Amounts are kept in US dollars. Cash can be taken in Shillings at this rate. Old rates are kept.</p>
-      </div>
-      <div className="panel">
-        <div className="panel__header"><div><p>History</p><h2>Rates</h2></div></div>
-        <ErrorBox error={rates.error} />
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>From</th><th className="num">SLSH per $1</th><th>Set by</th><th>When</th></tr></thead>
-            <tbody>
-              {(rates.data?.history ?? []).map((h: any) => <tr key={h.id}><td>{h.rate_date}</td><td className="num"><strong>{h.rate.toLocaleString('en-US')}</strong></td><td>{h.set_by_name}</td><td className="small">{fmtTime(h.set_at)}</td></tr>)}
-              {!rates.loading && !rates.data?.history?.length && <tr><td colSpan={4} className="muted">No rate has been set yet.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
-}
