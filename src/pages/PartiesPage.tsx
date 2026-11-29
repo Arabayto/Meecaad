@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Plus, Printer, RotateCcw, Trash2, UserCheck, Users } from 'lucide-react';
+import { Plus, Printer, RotateCcw, Trash2, Upload, UserCheck, Users } from 'lucide-react';
+import { CustomerBulkUpload } from '../components/CustomerBulkUpload';
 import { get, money, patch, post, toCents } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { Modal } from '../components/Modal';
@@ -20,6 +21,7 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
   const [edit, setEdit] = useState<any>(null);
   const [paying, setPaying] = useState<any>(null);
   const [adding, setAdding] = useState<any>(null);
+  const [bulk, setBulk] = useState(false);
   const [cancelDebt, setCancelDebt] = useState<any>(null);
   const [statement, setStatement] = useState<any>(null);
   const [cancelPay, setCancelPay] = useState<any>(null);
@@ -41,7 +43,10 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
       <PageHeader icon={isCustomers ? <UserCheck size={22} /> : <Users size={22} />}
         title={isCustomers ? 'Customers & debts' : 'Suppliers'}
         subtitle={`${isCustomers ? 'Customers owe' : 'We owe'} ${money(total)} — ${scope === 'all' ? 'all businesses' : businessName(business)}`}
-        actions={canEdit && !admin && <button type="button" className="btn btn-primary" onClick={() => setEdit({})}>Add {isCustomers ? 'customer' : 'supplier'}</button>} />
+        actions={canEdit && !admin && <div className="row">
+          {isCustomers && canPay && <button type="button" className="btn btn-secondary" onClick={() => setBulk(true)}><Upload size={16} /> Bulk upload</button>}
+          <button type="button" className="btn btn-primary" onClick={() => setEdit({})}>Add {isCustomers ? 'customer' : 'supplier'}</button>
+        </div>} />
       <div className="panel">
         <div className="row row--between" style={{ marginBottom: 12 }}>
           <div className="row">
@@ -107,6 +112,7 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
 
       {removing && <DeletePartyModal kind={kind} party={removing} onClose={() => setRemoving(null)} onDone={() => { setRemoving(null); list.reload(); deleted.reload(); }} />}
       {edit && <EditModal kind={kind} party={edit} admin={admin} onClose={() => setEdit(null)} onDone={() => { setEdit(null); list.reload(); }} />}
+      {bulk && <CustomerBulkUpload existing={list.data ?? []} onClose={() => setBulk(false)} onSaved={() => list.reload()} />}
       {adding && <AddDebtModal party={adding} onClose={() => setAdding(null)} onDone={() => { setAdding(null); list.reload(); }} />}
       {paying && <PayModal kind={kind} party={paying} onClose={() => setPaying(null)} onDone={() => { setPaying(null); list.reload(); }} />}
       <Modal open={Boolean(statement)} onClose={() => setStatement(null)} title="Statement" width="lg"

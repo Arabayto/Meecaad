@@ -50,6 +50,7 @@ const routes: [string, string, Handler, Perm | ''][] = [
 
   ['GET', '/customers', cat.customers.list, ''],
   ['POST', '/customers', cat.customers.create, ''],
+  ['POST', '/customers/bulk', cat.customers.bulk, ''],
   ['PATCH', '/customers/:id', cat.customers.update, ''],
   ['POST', '/customers/:id/delete', cat.customers.remove, ''],
   ['POST', '/customers/:id/restore', cat.customers.restore, ''],

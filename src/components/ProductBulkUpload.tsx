@@ -21,7 +21,8 @@ const CHUNK = 10;
 /** Split CSV / TSV text into rows of cells (quotes, "" escapes and new lines inside quotes handled). */
 export function parseTable(text: string): string[][] {
   const clean = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
-  const first = clean.split('\n')[0] ?? '';
+  // The separator is read from the first line that has one (a title line above the table has none).
+  const first = clean.split('\n').find((l) => /[\t;,]/.test(l)) ?? '';
   const sep = first.includes('\t') ? '\t' : (first.split(';').length > first.split(',').length ? ';' : ',');
   const rows: string[][] = [];
   let cell = '', row: string[] = [], quoted = false;
@@ -37,7 +38,11 @@ export function parseTable(text: string): string[][] {
     else cell += ch;
   }
   if (cell.trim() !== '' || row.length) { row.push(cell.trim()); rows.push(row); }
-  return rows.filter((r) => r.some((c) => c !== ''));
+  const kept = rows.filter((r) => r.some((c) => c !== ''));
+  // A title line above the table ("Customers — March": one cell, the table is wider) is skipped.
+  const width = Math.max(0, ...kept.map((r) => r.filter(Boolean).length));
+  while (kept.length > 1 && width > 1 && kept[0].filter(Boolean).length === 1) kept.shift();
+  return kept;
 }
 
 /** "$1,200.50" → "1200.50"; returns null when it is not a number. */
@@ -86,6 +91,29 @@ export function readRows(text: string, existing: string[]): Row[] {
   });
 }
 
+/**
+ * An Excel (.xlsx) or CSV file as text rows (tab between columns), so it can still be corrected in the box.
+ * A title line above the table is skipped. Returns null (after `fail`) when the file cannot be used.
+ */
+export async function fileText(file: File | undefined, fail: (message: string) => void): Promise<string | null> {
+  if (!file) return null;
+  if (/\.(xls|ods|numbers)$/i.test(file.name)) { fail('This is an older spreadsheet format. Open it and save it as Excel (.xlsx) or CSV, then choose it again.'); return null; }
+  const excel = /\.(xlsx|xlsm)$/i.test(file.name);
+  if (file.size > (excel ? 5_000_000 : 2_000_000)) { fail(`The file is too big (${excel ? 5 : 2} MB at most).`); return null; }
+  if (!excel) return file.text();
+  try {
+    const sheet = await readXlsx(file);
+    const width = Math.max(0, ...sheet.map((r) => r.filter(Boolean).length));
+    while (sheet.length > 1 && width > 1 && sheet[0].filter(Boolean).length === 1) sheet.shift();
+    return sheet.map((r) => r.map((c) => {
+      const v = c.replace(/[\t\r\n]+/g, ' ');
+      return v.includes('"') ? `"${v.replace(/"/g, '""')}"` : v;
+    }).join('\t')).join('\n');
+  } catch (e: any) {
+    fail(e.message || 'Could not read this Excel file.'); return null;
+  }
+}
+
 export function ProductBulkUpload({ existing, onClose, onSaved }: { existing: string[]; onClose: () => void; onSaved: () => void }) {
   const { business, today } = useAuth();
   const { addToast } = useToast();
@@ -108,29 +136,9 @@ export function ProductBulkUpload({ existing, onClose, onSaved }: { existing: st
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const pick = async (file?: File) => {
-    if (!file) return;
-    if (/\.(xls|ods|numbers)$/i.test(file.name)) {
-      addToast('error', 'This is an older spreadsheet format. Open it and save it as Excel (.xlsx) or CSV, then choose it again.', 7000); return;
-    }
-    const excel = /\.(xlsx|xlsm)$/i.test(file.name);
-    if (file.size > (excel ? 5_000_000 : 2_000_000)) { addToast('error', `The file is too big (${excel ? 5 : 2} MB at most).`, 4000); return; }
-    let content: string;
-    if (excel) {
-      try {
-        const sheet = await readXlsx(file);
-        // A title line above the table ("Products — March") is skipped.
-        const width = Math.max(0, ...sheet.map((r) => r.filter(Boolean).length));
-        while (sheet.length > 1 && width > 1 && sheet[0].filter(Boolean).length === 1) sheet.shift();
-        // Shown in the box as rows (tab between columns), so it can still be corrected before adding.
-        content = sheet.map((r) => r.map((c) => {
-          const v = c.replace(/[\t\r\n]+/g, ' ');
-          return v.includes('"') ? `"${v.replace(/"/g, '""')}"` : v;
-        }).join('\t')).join('\n');
-      } catch (e: any) {
-        addToast('error', e.message || 'Could not read this Excel file.', 6000); return;
-      }
-    } else content = await file.text();
-    setFileName(file.name); setSavedRows(new Set()); setFailed('');
+    const content = await fileText(file, (m) => addToast('error', m, 7000));
+    if (content === null) return;
+    setFileName(file!.name); setSavedRows(new Set()); setFailed('');
     setText(content);
   };
   const upload = async () => {

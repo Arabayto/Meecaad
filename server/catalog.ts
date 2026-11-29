@@ -534,7 +534,45 @@ function party(kind: 'customer' | 'supplier') {
     },
   };
 }
-export const customers = party('customer');
+/**
+ * POST /customers/bulk { business, date?, rows: [{ row, name, phone?, owes?, notes? }] } — up to 25 per request,
+ * all or nothing. The same name with the same phone (or both without a phone) already in this business is refused.
+ * "owes" is an old debt, added as a debt by hand (not a sale).
+ */
+async function bulkCreateCustomers(ctx: Ctx) {
+  const b = ctx.body;
+  const business = requireBiz(ctx, b.business, b.business === 'fuel' ? 'fuel' : 'sell');
+  const rows = Array.isArray(b.rows) ? b.rows : [];
+  if (!rows.length) throw bad('No rows to upload');
+  if (rows.length > 25) throw bad('At most 25 rows per request');
+  const date = entryDate(b.date);
+  const keyOf = (name: string, phone: string | null) => `${name.trim().toLowerCase()}|${String(phone ?? '').replace(/\D/g, '')}`;
+  const existing = new Set((await all<any>(ctx.db, `SELECT c.name, c.phone FROM customers c JOIN customer_businesses l ON l.customer_id = c.id AND l.business_id = ?
+    WHERE c.deleted_at IS NULL`, business)).map((r) => keyOf(r.name, r.phone)));
+  const seen = new Set<string>();
+  const items = rows.map((r: any, i: number) => {
+    const at = `Row ${Number(r.row) || i + 1}`;
+    const name = str(r.name, `${at}: name`, { required: true, max: 120 })!;
+    const phone = str(r.phone, `${at}: phone`, { max: 40 });
+    const key = keyOf(name, phone);
+    if (existing.has(key)) throw new HttpError(409, `${at}: “${name}” is already in your customers`);
+    if (seen.has(key)) throw bad(`${at}: “${name}” is in the file twice`);
+    seen.add(key);
+    const owes = r.owes === undefined || r.owes === null || r.owes === '' || Number(r.owes) === 0 ? 0 : cents(r.owes, `${at}: already owes`, { min: 1 });
+    return { id: newId(), name, phone, notes: str(r.notes, `${at}: notes`, { max: 500 }), owes };
+  });
+  if (items.some((i: any) => i.owes > 0)) await assertDayOpen(ctx.db, business, date);
+  const tx = new Tx(ctx.db, ctx.user);
+  for (const it of items) {
+    tx.run('INSERT INTO customers (id, name, phone, notes, created_at, created_by) VALUES (?,?,?,?,?,?)', it.id, it.name, it.phone, it.notes, nowIso(), ctx.user.id);
+    tx.run('INSERT INTO customer_businesses (customer_id, business_id) VALUES (?,?)', it.id, business);
+    if (it.owes > 0) addManualDebt(tx, { id: newId(), business, customer: { id: it.id, name: it.name }, date, amount: it.owes, note: 'Old debt (bulk upload)', userId: ctx.user.id });
+  }
+  const owed = items.reduce((t: number, i: any) => t + i.owes, 0);
+  tx.audit('bulk_create', 'customer', items[0].id, business, { count: items.length, names: items.map((i: any) => i.name), owed });
+  return tx.commit(idemKey(ctx), { count: items.length, owed, ids: items.map((i: any) => i.id) });
+}
+export const customers = { ...party('customer'), bulk: bulkCreateCustomers };
 export const suppliers = party('supplier');
 
 // ── Payment methods ─────────────────────────────────────────────

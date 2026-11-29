@@ -1181,6 +1181,35 @@ try {
     }
   });
 
+  await step('bulk upload customers in every business: names, phones, old debts; duplicates refused; all or nothing; retry safe', async () => {
+    for (const b of ['store', 'restaurant', 'fuel']) {
+      const before = (await owner.get(`/tracking/profit?business=${b}&from=${today}&to=${today}`)).totals;
+      const key = crypto.randomUUID();
+      const body = { business: b, rows: [{ row: 1, name: `Bulk A ${b}`, phone: '063 111', owes: 4500 }, { row: 2, name: `Bulk B ${b}` }, { row: 3, name: `Bulk A ${b}`, phone: '065 999', owes: '', notes: 'Same name, other phone' }] };
+      const r = await owner.post('/customers/bulk', body, key);
+      assert.deepEqual([r.count, r.owed], [3, 4500], `${b}: saved`);
+      assert.equal((await owner.post('/customers/bulk', body, key)).ids[0], r.ids[0], `${b}: a retried part is not saved twice`);
+      const list = await owner.get(`/customers?business=${b}`);
+      assert.equal(list.filter((c) => c.name.startsWith(`Bulk `) && c.name.endsWith(b)).length, 3, `${b}: three customers`);
+      assert.equal(list.find((c) => c.id === r.ids[0]).balance, 4500, `${b}: old debt`);
+      assert.equal(list.find((c) => c.id === r.ids[1]).balance, 0);
+      // Same name and phone again, twice in the file, bad numbers: the whole part is refused.
+      assert.equal((await owner.call('POST', '/customers/bulk', { business: b, rows: [{ row: 1, name: `Bulk C ${b}` }, { row: 2, name: `bulk a ${b} `, phone: '063-111' }] })).status, 409, `${b}: already there`);
+      assert.equal((await owner.call('POST', '/customers/bulk', { business: b, rows: [{ row: 1, name: 'Twice' }, { row: 2, name: 'twice' }] })).status, 400);
+      assert.equal((await owner.call('POST', '/customers/bulk', { business: b, rows: [{ row: 1, name: 'Bad owes', owes: 'abc' }] })).status, 400);
+      assert.equal((await owner.call('POST', '/customers/bulk', { business: b, rows: [] })).status, 400);
+      assert.equal((await owner.call('POST', '/customers/bulk', { business: b, rows: Array.from({ length: 26 }, (_, i) => ({ name: `X${i}` })) })).status, 400);
+      assert.ok(!(await owner.get(`/customers?business=${b}`)).some((c) => c.name === `Bulk C ${b}`), `${b}: nothing saved from a refused part`);
+      const after = (await owner.get(`/tracking/profit?business=${b}&from=${today}&to=${today}`)).totals;
+      assert.deepEqual([after.revenue, after.profit], [before.revenue, before.profit], `${b}: old debts are not sales`);
+    }
+    // Staff of a business upload there only; the store cashier can, in the store.
+    const sc = client();
+    await sc.post('/auth/login', { username: 'storecash', password: 'store-pass-1' });
+    await sc.post('/customers/bulk', { business: 'store', rows: [{ name: 'From the cashier', owes: 100 }] });
+    assert.equal((await sc.call('POST', '/customers/bulk', { business: 'fuel', rows: [{ name: 'Not mine' }] })).status, 403);
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.
