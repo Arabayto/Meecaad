@@ -36,7 +36,6 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     { label: 'Customers & Debts', path: '/customers', icon: UserCheck, perms: ['sell', 'reports'] },
     { label: 'Suppliers', path: '/suppliers', icon: Users, perms: ['purchase'] },
     { label: 'Xisaab Xidh', path: '/xisaab', icon: Calculator, perms: ['reports', 'close'] },
-    { label: 'Daily Closing', path: '/closing', icon: ClipboardCheck, perms: ['close'] },
     { label: 'Profit Tracking', path: '/profit', icon: TrendingUp, perms: ['reports'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['reports'] },
     { label: 'Settings', path: '/settings', icon: Settings, perms: ['catalog'] },   // exchange rate

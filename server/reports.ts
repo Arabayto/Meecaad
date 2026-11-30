@@ -174,7 +174,8 @@ async function buildAlerts(db: D1Database, scope: string[]) {
     }
   }
   const yesterday = addDays(t, -1);
-  for (const b of scope.filter((x) => BUSINESS_FEATURES[x]?.includes('close'))) {
+  // No "day not closed" alert: the store's daily closing was replaced by Xisaab Xidh.
+  for (const b of [] as string[]) {
     const closed = await first<any>(db, `SELECT MAX(entry_date) AS d FROM daily_closings WHERE business_id = ? AND status = 'closed'`, b);
     const activity = await first<any>(db, `SELECT entry_date AS d FROM daily_totals WHERE business_id = ? AND entry_date > ? AND entry_date <= ?
                                            AND entry_type NOT IN ('closing_diff', 'closing_reopen') ORDER BY entry_date LIMIT 1`,

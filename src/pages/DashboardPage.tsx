@@ -123,7 +123,7 @@ export function DashboardPage() {
                   <span>Customers owe (USD)</span><span>{money(d.receivable.find((r: any) => r.business_id === b.id)?.total)}</span>
                   <span>Customers owe (SLSH)</span><span>{slsh((d.receivableSlsh ?? []).find((r: any) => r.business_id === b.id)?.total)}</span>
                   <span>Owed to suppliers</span><span>{money(d.payable.find((r: any) => r.business_id === b.id)?.total)}</span>
-                  {b.kind !== 'restaurant' && <><span>Last daily closing</span><span>{last ?? 'Never'}</span></>}
+
                 </div>
               </div>
             );

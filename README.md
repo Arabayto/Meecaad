@@ -89,11 +89,15 @@ On the product form, tick **Has retail (several prices)**: give the small unit (
 
 A price left empty means the product is not sold that way (e.g. sugar with retail and sack only has no half sack). On the sale line everything is one row of buttons: `1× 2× 3× [kg] ½ sack 1 sack`, with − / + for how many half sacks or sacks. Stock goes down by the weight sold; the receipt shows e.g. "2 half sack (50 kg) × $16". Products set up before keep working (a whole pack at the retail price × pack size) until their prices are filled in.
 
+## Unfinished sale kept (store)
+
+Items, quantities, discounts, the customer and the payment method of a sale not yet completed are kept on that device: going to another page (or refreshing) and coming back brings the sale back. Completing or *Clear* empties it. The **kg** box works out the price while you type. The store's **Daily Closing** page was removed — the day's money is checked in **Xisaab Xidh**.
+
 ## Wholesale, retail and discounts (store)
 
 - **Wholesale price** (next to *Sold by weight* on the product form): the product is sold only in whole units — a full haaf, sack or kartoon (1, 2, 3 …). No nus-nus, rubuc, nus-rodol, half units or decimals: the till takes whole numbers only and the server refuses anything else (returns too). A wholesale product is not sold by weight; ticking it on a product sold by weight turns its stock and price back into whole packs (same value).
 - **Retail rice (sold by weight with a pack)**: typing “rice 1” adds **1 haaf** (25 kg, priced from the nus-rodol price); the line has a *haaf / nus-rodol* switch. “rice 1x” adds 1 nus-rodol, “rice 4x4” adds 16; the 1× 2× 3× 4× buttons and “4x4” in the quantity box work too.
-- **Discounts**: each sale line and the whole sale take a discount in **%** or **$** (tap to switch). The line total is after its discount; the sale discount comes off the subtotal; returns, profit and reports use what was actually paid. The receipt shows each discount (with its %), the subtotal, what the customer saved, and whether each line — and the sale — was **Wholesale** or **Retail**.
+- **Discounts**: each sale line and the whole sale take a discount as a dollar amount ($2 off). The line total is after its discount; the sale discount comes off the subtotal; returns, profit and reports use what was actually paid. The receipt shows each discount (with its %), the subtotal, what the customer saved, and whether each line — and the sale — was **Wholesale** or **Retail**.
 
 ## Profit tracking and Xisaab Xidh (every business on its own)
 

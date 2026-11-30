@@ -20,7 +20,6 @@ import { PartiesPage } from './pages/PartiesPage';
 import { BusinessSettings } from './pages/BusinessSettings';
 import { FuelInventory } from './pages/FuelInventory';
 import { FuelDashboard, FuelReports, FuelSalesPage, FuelSettings, FuelShiftsPage } from './pages/FuelStation';
-import { ClosingPage } from './pages/ClosingPage';
 import { UsersPage } from './pages/UsersPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AuditPage } from './pages/AuditPage';
@@ -128,7 +127,7 @@ function PortalPage() {
     expenses: [['expense'], <ExpensesPage />],
     customers: [['sell', 'reports'], <PartiesPage kind="customers" />],
     suppliers: [['purchase'], <PartiesPage kind="suppliers" />],
-    closing: [['close'], <ClosingPage />],
+    closing: [['close'], <Navigate to="/store/xisaab" replace />],   // daily closing removed: Xisaab Xidh
     reports: [['reports'], <StoreReports />],
     settings: [['catalog'], <BusinessSettings />],
     profit: [['reports'], <ProfitTrackingPage />],

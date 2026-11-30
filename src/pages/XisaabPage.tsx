@@ -31,7 +31,7 @@ export function XisaabPage() {
     && (method === 'all' || (method === 'credit' ? x.credit > 0 : (x.methods[method] ?? 0) !== 0)));
   const methodName = (id: string) => d?.methods.find((m: any) => m.id === id)?.name ?? id;
   const debtCount = (d?.transactions ?? []).filter((x: any) => x.source === 'debts').length;
-  const closing = business === 'store' ? { label: 'Count the money and close the day', to: '/closing', show: can('close') }
+  const closing = business === 'store' ? { label: '', to: '', show: false }
     : business === 'restaurant' ? { label: 'Shift closings', to: '/closings', show: can('reports') }
     : { label: 'Shifts', to: '/shifts', show: can('reports') };
 

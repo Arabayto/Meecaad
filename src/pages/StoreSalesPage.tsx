@@ -227,9 +227,9 @@ function Pages({ page, pages, more, onPage }: { page: number; pages: number; mor
 /** A cart line. qty is always in the product's selling unit (what leaves stock). tier = which price:
  *  retail (per unit, 1× 2× 3× or kg), half (half sack) or whole (sack); count = how many halves / sacks. */
 type Tier = 'retail' | 'half' | 'whole';
-interface Line { product: any; qty: number; tier: Tier; count?: number; disc: Disc }
+interface Line { product: any; qty: number; tier: Tier; count?: number; disc: Disc; kg?: string }
 interface Disc { kind: 'pct' | 'amt'; value: string }
-const NO_DISC: Disc = { kind: 'pct', value: '' };
+const NO_DISC: Disc = { kind: 'amt', value: '' };   // discounts are dollar amounts
 
 /**
  * "rice 2" → 2 (for rice sold by weight: 2 haaf); "rice 2x" → 2 nus-rodol; "rice 4x4" → 16 nus-rodol; "rice" → 1.
@@ -284,6 +284,37 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
   const sellable = (products.data ?? []).filter((p: any) => p.active && p.kind === 'item');
   const { term, qty, retail } = parseQuick(quick);
   const [saleDisc, setSaleDisc] = useState<Disc>(NO_DISC);
+  // The unfinished sale is kept (on this device) while you go to another page, and comes back.
+  const draftKey = `meecaad-sale-draft-${business}`;
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    try {
+      const d = JSON.parse(localStorage.getItem(draftKey) ?? 'null');
+      if (d && Array.isArray(d.cart) && d.cart.length) {
+        setCart(d.cart.map((l: any) => ({ ...l, kg: undefined, disc: { kind: 'amt', value: l.disc?.kind === 'amt' ? l.disc.value : '' } })));
+        if (d.customer) setCustomer(d.customer);
+        if (d.method) setMethod(d.method);
+        setDebt(Boolean(d.debt));
+        if (d.saleDisc?.kind === 'amt') setSaleDisc(d.saleDisc);
+      }
+    } catch { /* no saved draft */ }
+    setRestored(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      if (cart.length) localStorage.setItem(draftKey, JSON.stringify({ cart, customer, method, debt, saleDisc }));
+      else localStorage.removeItem(draftKey);
+    } catch { /* storage not available */ }
+  }, [restored, draftKey, cart, customer, method, debt, saleDisc]);
+  // Fresh prices and stock for a restored sale.
+  useEffect(() => {
+    if (!products.data) return;
+    setCart((c) => (c.some((l) => !products.data.find((p: any) => p.id === l.product.id)) || c.some((l) => products.data.find((p: any) => p.id === l.product.id) !== l.product)
+      ? c.filter((l) => products.data.find((p: any) => p.id === l.product.id && p.active)).map((l) => ({ ...l, product: products.data.find((p: any) => p.id === l.product.id) }))
+      : c));
+  }, [products.data]);
   const needle = term.toLowerCase();
   const matches = useMemo(() => {
     if (!needle) return [];
@@ -329,7 +360,7 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
   };
   /** Switch a line to another price (retail / half / whole) with an amount. */
   const setTier = (idx: number, t: Tier, n = 1) => setCart((c) => c.map((x, j) => (j !== idx ? x
-    : t === 'retail' ? { ...x, tier: t, qty: n, count: undefined } : { ...x, tier: t, count: n, qty: tierUnits(x.product, t, n) })));
+    : t === 'retail' ? { ...x, tier: t, qty: n, count: undefined, kg: undefined } : { ...x, tier: t, count: n, qty: tierUnits(x.product, t, n), kg: undefined })));
   const setLine = (idx: number, patch: Partial<Line>) => setCart((c) => c.map((x, j) => (j === idx ? { ...x, ...patch } : x)));
   const complete = async () => {
     if (!cart.length || busy || badQty || short || needCustomer) {
@@ -514,11 +545,17 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
                                 ))}
                                 {hasRetail(l.product) && (
                                   <label className={`ph-kg ${l.tier === 'retail' && !quickQty(l.product).slice(0, 3).includes(l.qty) ? 'on' : ''}`} title="Kilograms (1 kg price × kg)">
-                                    <input inputMode="decimal" key={`kg-${l.tier}-${l.qty}`} defaultValue={l.tier === 'retail' && !quickQty(l.product).slice(0, 3).includes(l.qty) ? num((l.qty * l.product.unit_grams) / 1000) : ''} placeholder="?"
-                                      aria-label={`${l.product.name}: kilograms`}
-                                      onFocus={(e) => { if (!e.target.value) { setTier(idx, 'retail', Math.round((1000 / l.product.unit_grams) * 1000) / 1000); } }}
-                                      onBlur={(e) => { const kg = Number(e.target.value.replace(/[^0-9.]/g, '')); if (kg > 0) setTier(idx, 'retail', Math.round((kg * 1000 / l.product.unit_grams) * 1000) / 1000); }}
-                                      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />kg
+                                    <input inputMode="decimal" placeholder="?" aria-label={`${l.product.name}: kilograms`}
+                                      value={l.kg ?? (l.tier === 'retail' && !quickQty(l.product).slice(0, 3).includes(l.qty) ? num((l.qty * l.product.unit_grams) / 1000) : '')}
+                                      onChange={(e) => {
+                                        // Worked out while typing: kg × the 1 kg price.
+                                        const text = e.target.value.replace(/[^0-9.]/g, '');
+                                        const kg = Number(text);
+                                        setCart((c) => c.map((x, j) => (j !== idx ? x : kg > 0
+                                          ? { ...x, kg: text, tier: 'retail', count: undefined, qty: Math.round((kg * 1000 / x.product.unit_grams) * 1000) / 1000 }
+                                          : { ...x, kg: text })));
+                                      }}
+                                      onBlur={() => setLine(idx, { kg: undefined })} />kg
                                   </label>
                                 )}
                                 {(['half', 'whole'] as const).filter((t) => tierPrice(l.product, t) !== null).map((t) => (
@@ -606,14 +643,13 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
   );
 }
 
-/** A discount box: a number and % or $ (tap to switch). */
+/** A discount box: an amount in dollars ($2 off). */
 function DiscInput({ value, onChange, label }: { value: Disc; onChange: (d: Disc) => void; label: string }) {
   return (
     <span className="ph-disc">
-      <input className="ph-qty" inputMode="decimal" value={value.value} placeholder="0" aria-label={label}
-        onChange={(e) => onChange({ ...value, value: e.target.value.replace(/[^0-9.]/g, '') })} />
-      <button type="button" className="ph-disc__kind" aria-label={`${label}: ${value.kind === 'pct' ? 'percent' : 'dollars'} (tap to switch)`}
-        onClick={() => onChange({ ...value, kind: value.kind === 'pct' ? 'amt' : 'pct' })}>{value.kind === 'pct' ? '%' : '$'}</button>
+      <span className="ph-disc__kind" aria-hidden="true">$</span>
+      <input className="ph-qty" inputMode="decimal" value={value.value} placeholder="0.00" aria-label={`${label} (dollars)`}
+        onChange={(e) => onChange({ kind: 'amt', value: e.target.value.replace(/[^0-9.]/g, '') })} />
     </span>
   );
 }

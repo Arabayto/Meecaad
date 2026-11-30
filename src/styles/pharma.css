@@ -302,3 +302,4 @@ button.ph-stat.on { box-shadow: 0 0 0 2px var(--ph-primary); }
 .ph-count { display: inline-flex; align-items: center; border: 1px solid #ced4da; border-radius: 8px; overflow: hidden; height: 40px; }
 .ph-count button { width: 34px; height: 100%; border: 0; background: #f1f3f5; font-size: 18px; font-weight: 700; cursor: pointer; }
 .ph-count strong { min-width: 30px; text-align: center; }
+span.ph-disc__kind { display: inline-grid; place-items: center; border: 0; background: none; min-width: 14px; height: auto; color: #495057; }
