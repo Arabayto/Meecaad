@@ -347,6 +347,28 @@ export async function updateProduct(ctx: Ctx) {
     if (wholesale && weighted) throw bad('A wholesale product is sold in whole units: untick "Sold by weight" first');
     tx.run('UPDATE products SET wholesale = ? WHERE id = ?', wholesale ? 1 : 0, p.id);
   }
+  // Cost price corrected (per selling unit): the stock on hand is worth that much in the books.
+  if (b.costPrice !== undefined && b.costPrice !== null && b.costPrice !== '' && p.track_stock && p.kind === 'item') {
+    if (b.stockIs !== undefined || b.stockBack !== undefined) throw bad('Change the cost price on its own (not while changing how it is sold)');
+    // Given per pack (cost of one sack) for products with a pack, else per selling unit.
+    const perPack = b.costPer === 'pack' && p.unit_grams > 0 && p.pack_units > 0;
+    const cost = Number(cents(b.costPrice, 'Cost price')) / (perPack ? p.pack_units : 1);
+    if (Math.abs(cost - p.avg_cost) > 0.0001) {
+      const date = today();
+      const revalue = Math.round(Math.max(p.stock_qty, 0) * cost) - Math.round(Math.max(p.stock_qty, 0) * p.avg_cost);
+      tx.run('UPDATE products SET avg_cost = ? WHERE id = ?', cost, p.id);
+      if (revalue !== 0) {
+        await assertDayOpen(ctx.db, p.business_id, date);
+        // Stock that had no cost goes into the books as opening stock; a wrong cost corrected is a stock adjustment.
+        tx.journal(p.avg_cost > 0
+          ? { business: p.business_id, date, type: 'stock_adjustment', refType: 'product', refId: p.id, amount: Math.abs(revalue),
+              memo: `Cost price of ${p.name} corrected: ${(p.avg_cost / 100).toFixed(3)} → ${(cost / 100).toFixed(3)} per ${p.unit} (${round3(p.stock_qty)} ${p.unit} in stock)` }
+          : { business: p.business_id, date, type: 'opening_stock', refType: 'product', refId: p.id, amount: Math.abs(revalue), memo: `Opening stock value: ${round3(p.stock_qty)} ${p.unit} ${p.name}` },
+          p.avg_cost > 0 ? [{ account: 'inventory', amount: revalue }, { account: 'stock_loss', amount: -revalue, category: 'Cost price correction' }]
+            : [{ account: 'inventory', amount: revalue }, { account: 'owner', amount: -revalue }]);
+      }
+    }
+  }
   if (price !== p.sale_price) {
     tx.run('INSERT INTO price_changes (id, product_id, old_price, new_price, reason, changed_by, changed_at) VALUES (?,?,?,?,?,?,?)',
       newId(), p.id, p.sale_price, price, str(b.priceReason, 'Reason', { max: 200 }), ctx.user.id, nowIso());

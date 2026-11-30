@@ -237,6 +237,8 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
     // Stock shown (and changeable) when editing: in whole packs for products with a pack (sacks), else in its unit.
     stockQty: product.id && product.track_stock ? String(Math.round((isWeighted(product) && product.pack_units > 0 ? product.stock_qty / product.pack_units : product.stock_qty) * 1000) / 1000) : '',
     stockReason: '',
+    // Cost price: per sack for products with a sack, else per unit (what was paid, on average).
+    costPrice: product.id ? fromCents(Math.round((product.avg_cost ?? 0) * (isWeighted(product) && product.pack_units > 0 ? product.pack_units : 1))) : '',
     halfPrice: product.half_price ? fromCents(product.half_price) : '', packPrice: product.pack_price ? fromCents(product.pack_price)
       // A product set up before the three prices sold its whole pack at retail × pack size: keep that price, not lose it.
       : isWeighted(product) && !product.multi_price && product.pack_units > 0 ? fromCents(Math.round(product.pack_units * product.sale_price)) : '',
@@ -261,12 +263,15 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
   const priceChanged = !isNew && toCents(f.salePrice) !== product.sale_price;
   const byPackStock = isWeighted(product) && product.pack_units > 0;
   const newStock = Math.round((Number(f.stockQty) || 0) * (byPackStock ? product.pack_units : 1) * 1000) / 1000;
+  const newCost = toCents(f.costPrice) / (byPackStock ? product.pack_units : 1);
+  const costChanged = !isNew && Boolean(product.track_stock) && f.costPrice.trim() !== '' && toCents(f.costPrice) !== Math.round((product.avg_cost ?? 0) * (byPackStock ? product.pack_units : 1));
   const stockChanged = !isNew && Boolean(product.track_stock) && f.stockQty.trim() !== '' && Math.abs(newStock - Number(product.stock_qty)) > 0.0005;
   const tracked = f.kind !== 'menu';   // restaurant menu items are not stock-counted
 
   const save = async () => {
     const body = {
       business, name: f.name, category: f.category, kind: f.kind, unit: f.unit, sku: f.sku, salePrice: toCents(f.salePrice),
+      ...(costChanged ? { costPrice: toCents(f.costPrice), costPer: byPackStock ? 'pack' : 'unit' } : {}),
       trackStock: f.kind !== 'menu', reorderLevel: Number(f.reorderLevel) || 0, active: Boolean(f.active),
       openingQty: Number(f.openingQty) || 0, openingCost: toCents(f.openingCost), priceReason: f.priceReason,
       ...(view === 'products' ? {
@@ -312,6 +317,14 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
               <input className="form-input" inputMode="decimal" value={f.stockQty} onChange={(e) => set('stockQty', e.target.value.replace(/[^0-9.]/g, ''))} />
               <span className="small muted">Now: {stockText(product)}{stockChanged ? ` → ${num(newStock)} ${product.unit}` : ''}</span>
             </Field>
+            <Field label={byPackStock ? `Cost price per ${product.pack_name || 'pack'}` : 'Cost price (each)'}>
+              <MoneyInput value={f.costPrice} onChange={(v) => set('costPrice', v)} />
+              {toCents(f.salePrice) > 0 && !byPackStock && <span className="small muted">Profit {money(toCents(f.salePrice) - toCents(f.costPrice))} each</span>}
+            </Field>
+          </div>
+        )}
+        {!isNew && Boolean(product.track_stock) && stockChanged && (
+          <div className="form-row">
             {stockChanged && <Field label="Why is it changing?"><input className="form-input" value={f.stockReason} onChange={(e) => set('stockReason', e.target.value)} placeholder="e.g. counted the shelf" /></Field>}
           </div>
         )}
@@ -388,7 +401,7 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
           <input type="date" className="form-input" value={f.expiryDate} onChange={(e) => set('expiryDate', e.target.value)} />
           <span className="small muted">{f.expiryDate ? expiryText(f.expiryDate, today) : 'For food, medicine, drinks… — warned 30 days before. Purchases can update it.'}</span>
         </Field>
-        {!isNew && <p className="small muted" style={{ margin: 0 }}>Cost {money(Math.round(product.avg_cost ?? 0))} per {product.unit} (average of what was paid).</p>}
+        {costChanged && Number(product.stock_qty) > 0 && <div className="mc-note">The {num(Number(product.stock_qty))} {product.unit} in stock will be worth {money(Math.round(Number(product.stock_qty) * newCost))} at the new cost.</div>}
         {priceChanged && <Field label="Why is the price changing? (optional)"><input className="form-input" value={f.priceReason} onChange={(e) => set('priceReason', e.target.value)} /></Field>}
         {!isNew && <label className="row"><input type="checkbox" checked={Boolean(f.active)} onChange={(e) => set('active', e.target.checked ? 1 : 0)} /> Active (uncheck to hide from selling)</label>}
       </div>

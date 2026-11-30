@@ -1374,6 +1374,13 @@ try {
     // Quantity changed from the edit window: a stock count correction to the new number.
     await owner.post('/stock/adjust', { product: old, type: 'adjustment', countedQty: 300, reason: 'Quantity corrected in Edit product' });
     assert.equal((await owner.get('/products?business=store')).find((x) => x.id === old).stock_qty, 300);
+    // Cost price corrected in the edit window (per haaf): average cost per unit and the stock value follow.
+    const inv0 = (await owner.get('/dashboard?business=store')).inventory.find((r) => r.business_id === 'store').value;
+    await owner.patch(`/products/${old}`, { costPrice: 2800, costPer: 'pack' });
+    const c = (await owner.get('/products?business=store')).find((x) => x.id === old);
+    assert.equal(c.avg_cost, 28, 'cost per nus-rodol = 2800 / 100');
+    const inv1 = (await owner.get('/dashboard?business=store')).inventory.find((r) => r.business_id === 'store').value;
+    assert.equal(inv1 - inv0, 300 * 28 - 300 * 25, 'stock value follows the new cost');
   });
 
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
