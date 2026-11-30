@@ -234,6 +234,9 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
     expiryDate: product.expiry_date ?? '',
     wholesale: Boolean(product.wholesale),
     // Several prices (only those filled in are sold): retail = salePrice (per unit), half pack, whole pack.
+    // Stock shown (and changeable) when editing: in whole packs for products with a pack (sacks), else in its unit.
+    stockQty: product.id && product.track_stock ? String(Math.round((isWeighted(product) && product.pack_units > 0 ? product.stock_qty / product.pack_units : product.stock_qty) * 1000) / 1000) : '',
+    stockReason: '',
     halfPrice: product.half_price ? fromCents(product.half_price) : '', packPrice: product.pack_price ? fromCents(product.pack_price)
       // A product set up before the three prices sold its whole pack at retail × pack size: keep that price, not lose it.
       : isWeighted(product) && !product.multi_price && product.pack_units > 0 ? fromCents(Math.round(product.pack_units * product.sale_price)) : '',
@@ -256,6 +259,9 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
   const prices = useLoad(() => (isNew ? Promise.resolve([]) : get(`/products/${product.id}/prices`)), [product.id]);
   const { run, busy } = useSubmit();
   const priceChanged = !isNew && toCents(f.salePrice) !== product.sale_price;
+  const byPackStock = isWeighted(product) && product.pack_units > 0;
+  const newStock = Math.round((Number(f.stockQty) || 0) * (byPackStock ? product.pack_units : 1) * 1000) / 1000;
+  const stockChanged = !isNew && Boolean(product.track_stock) && f.stockQty.trim() !== '' && Math.abs(newStock - Number(product.stock_qty)) > 0.0005;
   const tracked = f.kind !== 'menu';   // restaurant menu items are not stock-counted
 
   const save = async () => {
@@ -277,6 +283,10 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
     };
     const r = await run(async (key) => {
       const saved = await (isNew ? post('/products', body, key) : patch(`/products/${product.id}`, body));
+      // Quantity changed in the edit window: recorded as a stock count correction (with the reason), like Waste / count.
+      if (stockChanged) {
+        await post('/stock/adjust', { product: product.id, type: 'adjustment', countedQty: newStock, reason: f.stockReason.trim() || 'Quantity corrected in Edit product', date: today }, `${key}-stock`);
+      }
       if (picture !== undefined) await post(`/products/${saved.id}/image`, { data: picture });
       return saved;
     }, 'Saved');
@@ -296,6 +306,16 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
       {simple ? (
       <div className="form-stack">
         <Field label="Product name"><input className="form-input" value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus placeholder="e.g. Rice 25kg" /></Field>
+        {!isNew && Boolean(product.track_stock) && (
+          <div className="form-row">
+            <Field label={byPackStock ? `${cap(product.pack_name || 'pack')}s in stock` : `Quantity in stock (${product.unit})`}>
+              <input className="form-input" inputMode="decimal" value={f.stockQty} onChange={(e) => set('stockQty', e.target.value.replace(/[^0-9.]/g, ''))} />
+              <span className="small muted">Now: {stockText(product)}{stockChanged ? ` → ${num(newStock)} ${product.unit}` : ''}</span>
+            </Field>
+            {stockChanged && <Field label="Why is it changing?"><input className="form-input" value={f.stockReason} onChange={(e) => set('stockReason', e.target.value)} placeholder="e.g. counted the shelf" /></Field>}
+          </div>
+        )}
+        {stockChanged && <div className="mc-note">Saved as a stock count correction ({newStock > Number(product.stock_qty) ? 'more' : 'less'} by {num(Math.abs(newStock - Number(product.stock_qty)))} {product.unit}, at cost). New goods bought from a supplier go in Purchases.</div>}
         <label className="choice"><input type="checkbox" checked={w.on && !f.wholesale} onChange={(e) => { setWv('on', e.target.checked); if (e.target.checked) set('wholesale', false); }} />
           <span><strong>Has retail (several prices)</strong><span className="small muted"> — rice, sugar, flour… sold in small amounts (250 g, 500 g, 750 g, 1 kg), by the half sack and by the whole sack, each at its own price</span></span></label>
         {Boolean(product.wholesale) && (
@@ -368,7 +388,7 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
           <input type="date" className="form-input" value={f.expiryDate} onChange={(e) => set('expiryDate', e.target.value)} />
           <span className="small muted">{f.expiryDate ? expiryText(f.expiryDate, today) : 'For food, medicine, drinks… — warned 30 days before. Purchases can update it.'}</span>
         </Field>
-        {!isNew && <p className="small muted" style={{ margin: 0 }}>Cost {money(Math.round(product.avg_cost ?? 0))} per {product.unit} (average of what was paid) · {stockText(product)} in stock. Stock changes through Purchases, sales and Waste / count.</p>}
+        {!isNew && <p className="small muted" style={{ margin: 0 }}>Cost {money(Math.round(product.avg_cost ?? 0))} per {product.unit} (average of what was paid).</p>}
         {priceChanged && <Field label="Why is the price changing? (optional)"><input className="form-input" value={f.priceReason} onChange={(e) => set('priceReason', e.target.value)} /></Field>}
         {!isNew && <label className="row"><input type="checkbox" checked={Boolean(f.active)} onChange={(e) => set('active', e.target.checked ? 1 : 0)} /> Active (uncheck to hide from selling)</label>}
       </div>

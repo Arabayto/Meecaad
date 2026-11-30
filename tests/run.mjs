@@ -1371,6 +1371,9 @@ try {
       weight: { unit: 'nus-rodol', grams: 250, packName: 'haaf', packKg: 25, quick: [1, 2, 3, 4] }, expiryDate: null, wholesale: false, openingQty: 0, openingCost: 0 });
     const after = (await owner.get('/products?business=store')).find((x) => x.id === old);
     assert.deepEqual([after.stock_qty, after.sale_price, after.pack_price, after.pack_units], [before.stock_qty, 30, 3000, 100], 'edit keeps stock and prices');
+    // Quantity changed from the edit window: a stock count correction to the new number.
+    await owner.post('/stock/adjust', { product: old, type: 'adjustment', countedQty: 300, reason: 'Quantity corrected in Edit product' });
+    assert.equal((await owner.get('/products?business=store')).find((x) => x.id === old).stock_qty, 300);
   });
 
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
