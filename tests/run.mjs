@@ -1365,6 +1365,12 @@ try {
     const old = (await owner.post('/products', { business: 'store', name: 'Old rice', kind: 'item', weight: { unit: 'nus-rodol', grams: 250, packName: 'haaf', packKg: 25 }, salePrice: 30, openingPacks: 2, packCost: 2500 })).id;
     const os = (await owner.post('/sales', { business: 'store', items: [{ product: old, tier: 'whole', count: 1 }], payments: [{ method: 'cash', amount: 3000 }] })).id;
     assert.equal((await owner.get(`/sales/${os}`)).items[0].qty, 100);
+    // Saving an older product from the form (sack price filled with what it sold for) keeps stock and the sack price.
+    const before = (await owner.get('/products?business=store')).find((x) => x.id === old);
+    await owner.patch(`/products/${old}`, { name: 'Old rice', unit: 'nus-rodol', salePrice: 30, multiPrice: true, halfPrice: 0, packPrice: 3000,
+      weight: { unit: 'nus-rodol', grams: 250, packName: 'haaf', packKg: 25, quick: [1, 2, 3, 4] }, expiryDate: null, wholesale: false, openingQty: 0, openingCost: 0 });
+    const after = (await owner.get('/products?business=store')).find((x) => x.id === old);
+    assert.deepEqual([after.stock_qty, after.sale_price, after.pack_price, after.pack_units], [before.stock_qty, 30, 3000, 100], 'edit keeps stock and prices');
   });
 
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {

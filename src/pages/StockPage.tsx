@@ -234,7 +234,9 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
     expiryDate: product.expiry_date ?? '',
     wholesale: Boolean(product.wholesale),
     // Several prices (only those filled in are sold): retail = salePrice (per unit), half pack, whole pack.
-    halfPrice: product.half_price ? fromCents(product.half_price) : '', packPrice: product.pack_price ? fromCents(product.pack_price) : '',
+    halfPrice: product.half_price ? fromCents(product.half_price) : '', packPrice: product.pack_price ? fromCents(product.pack_price)
+      // A product set up before the three prices sold its whole pack at retail × pack size: keep that price, not lose it.
+      : isWeighted(product) && !product.multi_price && product.pack_units > 0 ? fromCents(Math.round(product.pack_units * product.sale_price)) : '',
   });
   const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }));
   // Sold by weight (any product): the selling unit, the supplier's pack and the till's quick buttons.
