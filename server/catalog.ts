@@ -35,6 +35,20 @@ export function weightConfig(w: any): WeightConfig | null | undefined {
   return { unit, unit_grams: grams, pack_name: packName, pack_units: packUnits, quick_qty: quick.map((q: number) => String(Math.round(q * 1000) / 1000)).join(',') };
 }
 
+/**
+ * The half-pack and whole-pack prices (cents, or null when not sold that way). Each is set on its own —
+ * never worked out from another. Needs the product sold by weight, and a pack size for half / whole.
+ */
+function threePrices(b: any, w: { pack_units: number | null } | null, retail: number) {
+  if (!w) throw bad('Give the weight of one unit (e.g. nus-rodol = 250 g) for a product with several prices');
+  const opt = (v: unknown, name: string) => (v === undefined || v === null || v === '' || Number(v) === 0 ? null : cents(v, name, { min: 1 }));
+  const half = opt(b.halfPrice, 'Half price');
+  const whole = opt(b.packPrice, 'Wholesale price');
+  if ((half || whole) && !(w.pack_units && w.pack_units > 0)) throw bad('Give the size of the whole pack (sack / haaf, in kg) for the half and wholesale prices');
+  if (!retail && !half && !whole) throw bad('Fill at least one price: retail, half or wholesale');
+  return { half, whole };
+}
+
 // ── Products ────────────────────────────────────────────────────
 export async function listProducts(ctx: Ctx) {
   const scope = bizScope(ctx, ctx.url.searchParams.get('business'));
@@ -89,6 +103,10 @@ export async function createProduct(ctx: Ctx) {
   const expiry = kind === 'item' ? expiryDate(b.expiryDate) : null;
   if (expiry) tx.run('UPDATE products SET expiry_date = ? WHERE id = ?', expiry, id);
   if (wholesale) tx.run('UPDATE products SET wholesale = 1 WHERE id = ?', id);
+  if (kind === 'item' && bool(b.multiPrice)) {
+    const pr = threePrices(b, w ?? null, Number(cents(b.salePrice ?? 0, 'Retail price')));
+    tx.run('UPDATE products SET multi_price = 1, half_price = ?, pack_price = ? WHERE id = ?', pr.half, pr.whole, id);
+  }
   if (openingQty > 0) {
     const value = Math.round(openingQty * openingCost);
     tx.stock({ business, product: id, date, type: 'opening', qty: openingQty, unitCost: openingCost, value, refType: 'product', refId: id, reason: 'Opening stock' });
@@ -311,6 +329,16 @@ export async function updateProduct(ctx: Ctx) {
       }
     }
     tx.run('UPDATE products SET unit = ?, unit_grams = ?, pack_name = ?, pack_units = ?, quick_qty = ? WHERE id = ?', w.unit, w.unit_grams, w.pack_name, w.pack_units, w.quick_qty, p.id);
+  }
+  // Several prices (retail, half pack, whole pack): only those filled in are sold.
+  if (p.kind === 'item' && (b.multiPrice !== undefined || w === null)) {
+    if (w !== null && bool(b.multiPrice)) {
+      const cfg = w ?? (p.unit_grams > 0 ? { pack_units: p.pack_units } : null);
+      const pr = threePrices(b, cfg as any, price);
+      tx.run('UPDATE products SET multi_price = 1, half_price = ?, pack_price = ? WHERE id = ?', pr.half, pr.whole, p.id);
+    } else {
+      tx.run('UPDATE products SET multi_price = 0, half_price = NULL, pack_price = NULL WHERE id = ?', p.id);
+    }
   }
   // Wholesale (whole units only) and sold by weight do not go together.
   if (b.wholesale !== undefined && p.kind === 'item') {

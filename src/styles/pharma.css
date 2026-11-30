@@ -293,3 +293,12 @@ button.ph-stat.on { box-shadow: 0 0 0 2px var(--ph-primary); }
 .ph-disc { display: inline-flex; align-items: center; gap: 2px; }
 .ph-disc .ph-qty { width: 64px; }
 .ph-disc__kind { min-width: 30px; height: 32px; border: 1px solid #ced4da; border-radius: 8px; background: #f8f9fa; font-weight: 700; color: #495057; cursor: pointer; }
+
+/* One row of price choices on a sale line: 1× 2× 3× · kg · ½ sack · sack (+ how many). */
+.ph-tiers { flex-wrap: wrap; }
+.ph-kg { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border: 1px solid #ced4da; border-radius: 8px; background: #fff; font-weight: 600; font-size: 13px; color: #495057; height: 40px; }
+.ph-kg input { width: 44px; border: 0; outline: 0; font: inherit; font-size: 15px; text-align: right; background: transparent; }
+.ph-kg.on { border-color: var(--primary, #0B8F08); box-shadow: 0 0 0 1px var(--primary, #0B8F08); }
+.ph-count { display: inline-flex; align-items: center; border: 1px solid #ced4da; border-radius: 8px; overflow: hidden; height: 40px; }
+.ph-count button { width: 34px; height: 100%; border: 0; background: #f1f3f5; font-size: 18px; font-weight: 700; cursor: pointer; }
+.ph-count strong { min-width: 30px; text-align: center; }

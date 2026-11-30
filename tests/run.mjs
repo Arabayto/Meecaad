@@ -65,7 +65,7 @@ function client() {
     if (r.status !== 200) throw new Error(`${method} ${path} → ${r.status}: ${JSON.stringify(r.data)}`);
     return r.data;
   };
-  return { call, ok, get: (p) => ok('GET', p), post: (p, b, k) => ok('POST', p, b, k), cookie: () => cookie };
+  return { call, ok, get: (p) => ok('GET', p), post: (p, b, k) => ok('POST', p, b, k), patch: (p, b) => ok('PATCH', p, b), cookie: () => cookie };
 }
 
 let passed = 0;
@@ -1327,6 +1327,44 @@ try {
       assert.equal(r.status, 400, why);
       assert.match(r.data.message, /iscount/, `${why}: ${r.data.message}`);
     }
+  });
+
+  await step('three independent prices per product: retail (per 250 g, kg), half sack and whole sack; only those filled in are sold', async () => {
+    const todayClosing = (await owner.get('/closing?business=store')).find((c) => c.entry_date === today && !c.reopened_at);
+    if (todayClosing) await owner.post(`/closing/${todayClosing.id}/reopen`, { reason: 'Prices' });
+    const weight = { unit: 'nus-rodol', grams: 250, packName: 'sack', packKg: 50, quick: [1, 2, 3, 4] };
+    // Sonkor: retail $0.30 a nus-rodol, half sack $16 and sack $30 — each set on its own.
+    const id = (await owner.post('/products', { business: 'store', name: 'Sonkor 3 prices', kind: 'item', weight, multiPrice: true, salePrice: 30, halfPrice: 1600, packPrice: 3000, openingPacks: 4, packCost: 2600 })).id;
+    let p = (await owner.get('/products?business=store')).find((x) => x.id === id);
+    assert.deepEqual([p.multi_price, p.sale_price, p.half_price, p.pack_price, p.stock_qty], [1, 30, 1600, 3000, 800]);
+    // 3× (750 g) + 2 kg (8 nus-rodol at the 1 kg price) + 1 half sack + 2 sacks.
+    const sid = (await owner.post('/sales', { business: 'store', items: [{ product: id, qty: 3 }, { product: id, qty: 8 }, { product: id, tier: 'half', count: 1 }, { product: id, tier: 'whole', count: 2 }],
+      payments: [{ method: 'cash', amount: 90 + 240 + 1600 + 6000 }] })).id;
+    const sale = await owner.get(`/sales/${sid}`);
+    assert.deepEqual(sale.items.map((i) => [i.tier, i.tier_qty, i.qty, i.line_total, i.mode]), [['retail', null, 3, 90, 'retail'], ['retail', null, 8, 240, 'retail'], ['half', 1, 100, 1600, 'wholesale'], ['whole', 2, 400, 6000, 'wholesale']]);
+    p = (await owner.get('/products?business=store')).find((x) => x.id === id);
+    assert.equal(p.stock_qty, 800 - 3 - 8 - 100 - 400, 'stock goes down by the weight sold');
+    assert.equal(sale.total, 7930);
+    // Bad: half a half sack, a price that is not set, more than the stock is fine (as before).
+    assert.equal((await owner.call('POST', '/sales', { business: 'store', items: [{ product: id, tier: 'half', count: 1.5 }], payments: [{ method: 'cash', amount: 2400 }] })).status, 400, 'whole numbers of half sacks');
+    // Only two prices: retail and sack (no half) — half is not sold; then retail removed: only sacks.
+    await owner.call('PATCH', `/products/${id}`, { multiPrice: true, salePrice: 30, halfPrice: 0, packPrice: 3000 }).then((r) => assert.equal(r.status, 200, JSON.stringify(r.data)));
+    assert.equal((await owner.call('POST', '/sales', { business: 'store', items: [{ product: id, tier: 'half', count: 1 }], payments: [{ method: 'cash', amount: 1600 }] })).status, 400, 'no half price, no half sales');
+    await owner.call('PATCH', `/products/${id}`, { multiPrice: true, salePrice: 0, packPrice: 3000 }).then((r) => assert.equal(r.status, 200, JSON.stringify(r.data)));
+    assert.equal((await owner.call('POST', '/sales', { business: 'store', items: [{ product: id, qty: 1 }], payments: [{ method: 'cash', amount: 30 }] })).status, 400, 'no retail price, no small amounts');
+    await owner.post('/sales', { business: 'store', items: [{ product: id, tier: 'whole', count: 1 }], payments: [{ method: 'cash', amount: 3000 }] });
+    // At least one price; half / whole need the sack size; needs the small unit's weight.
+    assert.equal((await owner.call('PATCH', `/products/${id}`, { multiPrice: true, salePrice: 0, halfPrice: 0, packPrice: 0 })).status, 400, 'one price at least');
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'No pack', kind: 'item', weight: { unit: 'kg', grams: 1000 }, multiPrice: true, salePrice: 100, packPrice: 3000 })).status, 400, 'sack size needed');
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'No weight', kind: 'item', multiPrice: true, salePrice: 100 })).status, 400, 'weight needed');
+    // Unticked (no longer sold by weight): back to one price.
+    await owner.patch(`/products/${id}`, { weight: null, stockBack: 'packs', unit: 'sack', salePrice: 3000 });
+    p = (await owner.get('/products?business=store')).find((x) => x.id === id);
+    assert.deepEqual([p.multi_price, p.half_price, p.pack_price, p.unit], [0, null, null, 'sack']);
+    // Products set up before: a whole pack still sells at the retail price × pack size.
+    const old = (await owner.post('/products', { business: 'store', name: 'Old rice', kind: 'item', weight: { unit: 'nus-rodol', grams: 250, packName: 'haaf', packKg: 25 }, salePrice: 30, openingPacks: 2, packCost: 2500 })).id;
+    const os = (await owner.post('/sales', { business: 'store', items: [{ product: old, tier: 'whole', count: 1 }], payments: [{ method: 'cash', amount: 3000 }] })).id;
+    assert.equal((await owner.get(`/sales/${os}`)).items[0].qty, 100);
   });
 
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {

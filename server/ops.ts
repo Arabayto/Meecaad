@@ -55,6 +55,15 @@ export function discountOf(src: any, gross: number, name: string): { amount: num
   return { amount, pct: null };
 }
 
+/** The price of half a pack or a whole pack, or null when the product is not sold that way. */
+export function tierPrice(p: any, tier: 'half' | 'whole'): number | null {
+  if (!(p.pack_units > 0) || p.wholesale) return null;
+  if (tier === 'half') return p.multi_price && p.half_price > 0 ? p.half_price : null;
+  if (p.pack_price > 0) return p.pack_price;
+  // Products set up before the three prices: a whole pack at the retail price (1 haaf = 100 nus-rodol).
+  return p.multi_price ? null : Math.round(p.pack_units * p.sale_price);
+}
+
 export async function prepareSale(ctx: Ctx, b: any) {
   const business = requireBiz(ctx, b.business, 'sell');
   if (business === 'fuel') throw bad('Fuel sales are recorded from pump meter readings');
@@ -66,13 +75,28 @@ export async function prepareSale(ctx: Ctx, b: any) {
   const lines = items.map((i: any) => {
     const p = products.find((x) => x.id === String(i.product));
     if (!p) throw bad('One of the items is not available for sale');
-    const q = qty(i.qty, `Quantity of ${p.name}`, { positive: true });
-    // Wholesale: whole units only (a full haaf, sack, kartoon) — never split, never a decimal.
-    if (p.wholesale && !Number.isInteger(q)) throw bad(`${p.name} is sold wholesale: whole ${p.unit} only (1, 2, 3 …), not ${q}`);
     const unitCost = p.track_stock ? p.avg_cost : 0;
-    const gross = Math.round(q * p.sale_price);
+    // Half a pack or a whole pack, at its own price: stock goes down by that many selling units.
+    const tier = i.tier === 'half' || i.tier === 'whole' ? i.tier : 'retail';
+    let q: number, gross: number, price: number, tierQty: number | null = null;
+    if (tier !== 'retail') {
+      const what = `${tier === 'half' ? 'half ' : ''}${p.pack_name ?? 'pack'}`;
+      const each = tierPrice(p, tier);
+      if (each === null) throw bad(`${p.name} is not sold by the ${what}`);
+      const n = qty(i.count, `How many ${what} of ${p.name}`, { positive: true });
+      if (!Number.isInteger(n)) throw bad(`${p.name}: whole numbers of ${what} only (1, 2, 3 …)`);
+      q = round3(n * p.pack_units * (tier === 'half' ? 0.5 : 1));
+      gross = n * each; price = Math.round(gross / q); tierQty = n;
+    } else {
+      if (p.multi_price && !(p.sale_price > 0)) throw bad(`${p.name} is not sold in small amounts (it has no retail price)`);
+      q = qty(i.qty, `Quantity of ${p.name}`, { positive: true });
+      // Wholesale: whole units only (a full haaf, sack, kartoon) — never split, never a decimal.
+      if (p.wholesale && !Number.isInteger(q)) throw bad(`${p.name} is sold wholesale: whole ${p.unit} only (1, 2, 3 …), not ${q}`);
+      gross = Math.round(q * p.sale_price); price = p.sale_price;
+    }
     const d = discountOf(i, gross, `Discount on ${p.name}`);
-    return { id: newId(), p, qty: q, price: p.sale_price, total: gross - d.amount, discount: d.amount, discountPct: d.pct, mode: p.wholesale ? 'wholesale' : 'retail', unitCost, cost: Math.round(q * unitCost) };
+    return { id: newId(), p, qty: q, price, total: gross - d.amount, discount: d.amount, discountPct: d.pct, tier, tierQty,
+      mode: p.wholesale || tier !== 'retail' ? 'wholesale' : 'retail', unitCost, cost: Math.round(q * unitCost) };
   });
   const subtotal = lines.reduce((s: number, l: any) => s + l.total, 0);
   const { amount: discount, pct: discountPct } = discountOf(b, subtotal, 'Discount');
@@ -98,8 +122,8 @@ export async function prepareSale(ctx: Ctx, b: any) {
           VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sales WHERE business_id = ?), ?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, business, business, date, customer?.id, subtotal, discount, discountPct, total, paid, credit, stockOut, str(b.note, 'Note', { max: 300 }), ctx.user.id, nowIso());
   for (const l of lines) {
-    tx.run('INSERT INTO sale_items (id, sale_id, product_id, name, qty, unit_price, unit_cost, line_total, discount, discount_pct, mode) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      l.id, id, l.p.id, l.p.name, l.qty, l.price, l.unitCost, l.total, l.discount, l.discountPct, l.mode);
+    tx.run('INSERT INTO sale_items (id, sale_id, product_id, name, qty, unit_price, unit_cost, line_total, discount, discount_pct, mode, tier, tier_qty) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      l.id, id, l.p.id, l.p.name, l.qty, l.price, l.unitCost, l.total, l.discount, l.discountPct, l.mode, l.tier, l.tierQty);
     if (l.p.track_stock) tx.stock({ business, product: l.p.id, date, type: 'sale', qty: -l.qty, unitCost: l.p.avg_cost, value: -l.cost, refType: 'sale', refId: id });
   }
   for (const p of payments) tx.run('INSERT INTO sale_payments (id, sale_id, method_id, amount) VALUES (?,?,?,?)', newId(), id, p.method, p.amount);
@@ -145,7 +169,7 @@ export async function getSale(ctx: Ctx) {
   if (!s) throw new HttpError(404, 'Sale not found');
   bizScope(ctx, s.business_id);
   const [items, payments, returns] = await Promise.all([
-    all(ctx.db, 'SELECT si.*, p.unit, p.unit_grams FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = ? ORDER BY si.rowid', s.id),
+    all(ctx.db, 'SELECT si.*, p.unit, p.unit_grams, p.pack_name, p.pack_units FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = ? ORDER BY si.rowid', s.id),
     all(ctx.db, 'SELECT sp.*, pm.name AS method_name FROM sale_payments sp JOIN payment_methods pm ON pm.id = sp.method_id WHERE sale_id = ?', s.id),
     all(ctx.db, `SELECT r.*, pm.name AS refund_method_name, u.full_name AS created_by_name FROM sale_returns r LEFT JOIN payment_methods pm ON pm.id = r.refund_method_id
                  JOIN users u ON u.id = r.created_by WHERE sale_id = ? ORDER BY r.created_at`, s.id),

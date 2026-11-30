@@ -342,3 +342,5 @@
 @media (max-width: 640px) { .hide-sm { display: none !important; } .show-sm { display: block; } }
 .choice-row { display: grid; gap: 8px; }
 @media (min-width: 720px) { .choice-row { grid-template-columns: 1fr 1fr; } }
+.price-3 { display: grid; gap: 10px; grid-template-columns: 1fr; }
+@media (min-width: 640px) { .price-3 { grid-template-columns: repeat(3, 1fr); } }

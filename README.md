@@ -80,6 +80,15 @@ Rice, sugar, flour, dates, lentils, xalwad — any store product can be marked *
 - Settings can be changed or removed later; nothing already sold changes.
 - The store Sales page and its New Sale window use the system's own colours (Meecaad green), in the pharmacy's layout.
 
+## Several prices per product: retail, half sack, sack (store)
+
+On the product form, tick **Has retail (several prices)**: give the small unit (nus-rodol = 250 g) and the whole pack (sack, 50 kg), then fill **only the prices you sell** — each one set on its own, never worked out from another:
+- **Retail** — per small unit. At the till: 1× (250 g), 2× (500 g), 3× (750 g), and a **kg** box (1 kg, 2 kg, 5 kg … at the 1 kg price).
+- **Half sack** — its own price.
+- **Wholesale (whole sack)** — its own price.
+
+A price left empty means the product is not sold that way (e.g. sugar with retail and sack only has no half sack). On the sale line everything is one row of buttons: `1× 2× 3× [kg] ½ sack 1 sack`, with − / + for how many half sacks or sacks. Stock goes down by the weight sold; the receipt shows e.g. "2 half sack (50 kg) × $16". Products set up before keep working (a whole pack at the retail price × pack size) until their prices are filled in.
+
 ## Wholesale, retail and discounts (store)
 
 - **Wholesale price** (next to *Sold by weight* on the product form): the product is sold only in whole units — a full haaf, sack or kartoon (1, 2, 3 …). No nus-nus, rubuc, nus-rodol, half units or decimals: the till takes whole numbers only and the server refuses anything else (returns too). A wholesale product is not sold by weight; ticking it on a product sold by weight turns its stock and price back into whole packs (same value).
