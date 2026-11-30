@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle, Calendar, Check, CreditCard, DollarSign, Eye, Filter, Minus, Package, Plus, Printer, RotateCcw, Search, ShoppingCart, Trash2, X,
+  AlertCircle, Calendar, Check, CreditCard, DollarSign, Eye, Filter, Package, Plus, PlusCircle, Printer, RotateCcw, Search, ShoppingCart, Trash2, X,
 } from 'lucide-react';
-import { get, money, num, post, toCents } from '../api';
+import { get, money, num, patch, post, toCents } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Modal } from '../components/Modal';
 import { SaleReceipt } from '../components/Receipt';
 import { ReasonModal, useLoad, useSubmit } from '../components/ui';
 import { ReturnModal } from './SalesPage';
+import { ProductModal } from './StockPage';
 import '../styles/pharma.css';
 import { fmtWeight, isWeighted, qtyText, quickQty, weightOf } from '../components/weight';
 import { expiryState, expiryText } from '../components/expiry';
@@ -238,6 +239,13 @@ export const parseQuick = (text: string) => {
   const qty = m?.[4] ? a * Number(m[4]) : a;
   return { term, qty: qty > 0 ? Math.round(qty * 1000) / 1000 : 1, retail: Boolean(m?.[3]) };
 };
+/** "4x4" or "16" typed in a quantity box → 16. */
+const qtyInput = (v: string) => {
+  const m = v.replace(/\s/g, '').match(/^(\d*(?:\.\d*)?)(?:[x×*](\d*(?:\.\d*)?))?$/i);
+  if (!m) return 0;
+  const a = Number(m[1]) || 0;
+  return m[2] !== undefined && m[2] !== '' ? Math.round(a * Number(m[2]) * 1000) / 1000 : a;
+};
 /** Has a pack to sell whole (1 haaf = 100 nus-rodol) — "1" then means one full pack. */
 const hasPack = (p: any) => isWeighted(p) && Number(p.pack_units) > 0 && !p.wholesale;
 /** Line amounts: before the discount, the discount (rounded like the server), after it. */
@@ -249,31 +257,29 @@ const discBody = (d: Disc) => (!(Number(d.value) > 0) ? {} : d.kind === 'pct' ? 
 function SaleForm({ onSaved, onPrint, rate, last }: {
   onSaved: (sale: { id: string; number: number; total: number }) => void; onPrint: () => void; rate: number | null; last: { id: string; number: number; total: number } | null;
 }) {
-  // Three plain steps, the same for everyone: 1 find the product, 2 check the items, 3 how they paid.
-  // Big buttons, nothing to remember (no keyboard shortcuts), every choice visible.
   const { business, today, activeMethods } = useAuth();
   const { addToast } = useToast();
   const products = useLoad(() => get('/products', { business }), [business]);
   const customers = useLoad(() => get('/customers', { business }), [business]);
-  const [find, setFind] = useState('');
+  const [custText, setCustText] = useState('');
+  const [customer, setCustomer] = useState<any>(null);
+  const [custOpen, setCustOpen] = useState(false);
+  const [quick, setQuick] = useState('');
   const [hi, setHi] = useState(0);
   const [cart, setCart] = useState<Line[]>([]);
-  const [pay, setPay] = useState<string>(activeMethods[0]?.id ?? 'cash');   // a payment method, or 'debt'
-  const [customer, setCustomer] = useState<any>(null);
-  const [custText, setCustText] = useState('');
-  const [custOpen, setCustOpen] = useState(false);
-  const [askCustomer, setAskCustomer] = useState(false);
-  const [saleDisc, setSaleDisc] = useState<Disc>(NO_DISC);
-  const [saleDiscOpen, setSaleDiscOpen] = useState(false);
-  const [discOpen, setDiscOpen] = useState<Record<string, boolean>>({});
-  const findRef = useRef<HTMLInputElement>(null);
+  const [method, setMethod] = useState(activeMethods[0]?.id ?? 'cash');
+  const [debt, setDebt] = useState(false);
+  const quickRef = useRef<HTMLInputElement>(null);
+  const [setup, setSetup] = useState<any>(null);   // a product opened from the sale to change its weight settings
+  const [converted, setConverted] = useState<Record<string, { kg: number; units: number; price: number; packPrice: number; unit: string }>>({});
+  const [converting, setConverting] = useState('');
+  const { can } = useAuth();
   const { run, busy } = useSubmit();
   const { run: runCust, busy: addingCust } = useSubmit();
-  const debt = pay === 'debt';
 
   const sellable = (products.data ?? []).filter((p: any) => p.active && p.kind === 'item');
-  // "rice 2" still works quietly, but nobody has to know it: + and − do the same.
-  const { term, qty, retail } = parseQuick(find);
+  const { term, qty, retail } = parseQuick(quick);
+  const [saleDisc, setSaleDisc] = useState<Disc>(NO_DISC);
   const needle = term.toLowerCase();
   const matches = useMemo(() => {
     if (!needle) return [];
@@ -281,29 +287,24 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
     if (exact.length) return exact;
     const starts = sellable.filter((p: any) => p.name.toLowerCase().startsWith(needle));
     const has = sellable.filter((p: any) => !p.name.toLowerCase().startsWith(needle) && `${p.name} ${p.category ?? ''}`.toLowerCase().includes(needle));
-    return [...starts, ...has].slice(0, 6);
+    return [...starts, ...has].slice(0, 8);
   }, [needle, sellable]);
   useEffect(() => setHi(0), [needle]);
   const custMatches = custText.trim() && custOpen
-    ? (customers.data ?? []).filter((c: any) => c.active !== 0 && `${c.name} ${c.phone ?? ''}`.toLowerCase().includes(custText.trim().toLowerCase())).slice(0, 6) : [];
+    ? (customers.data ?? []).filter((c: any) => c.active !== 0 && `${c.name} ${c.phone ?? ''}`.toLowerCase().includes(custText.trim().toLowerCase())).slice(0, 8) : [];
 
   // Subtotal = the lines after their own discounts; the sale discount comes off that.
-  const subtotal = cart.reduce((t, l) => t + net(l), 0);
+  const subtotal = cart.reduce((s, l) => s + net(l), 0);
   const saleDiscount = discOf(saleDisc, subtotal);
   const total = subtotal - saleDiscount;
-  const slsh = rate ? Math.round((total / 100) * rate) : null;
-  const anyDiscount = saleDiscount > 0 || cart.some((l) => discOf(l.disc, gross(l)) > 0);
   const badDisc = cart.some((l) => discOf(l.disc, gross(l)) > gross(l) || (l.disc.kind === 'pct' && Number(l.disc.value) > 100)) || saleDiscount > subtotal || (saleDisc.kind === 'pct' && Number(saleDisc.value) > 100);
   const notWhole = cart.find((l) => l.product.wholesale && !Number.isInteger(l.qty));
+  const slsh = rate ? Math.round((total / 100) * rate) : null;
   const short = cart.find((l) => l.product.track_stock && l.qty > l.product.stock_qty);
   const badQty = cart.some((l) => !(l.qty > 0)) || Boolean(notWhole) || badDisc;
   const needCustomer = debt && !customer;
-  const problem = !cart.length ? 'Add a product first'
-    : badQty ? 'Check the items marked in red'
-    : short ? `Only ${num(short.product.stock_qty)} ${short.product.unit} of ${short.product.name} in stock`
-    : needCustomer ? 'Choose who owes this sale' : '';
 
-  /** What tapping a product adds: rice sold by weight → one whole haaf; anything else → 1. */
+  /** What typing "<name> <qty>" adds: rice sold by weight → whole haaf unless "×" asks for nus-rodol. */
   const entry = (p: any) => {
     if (hasPack(p) && !retail) return { units: Math.round(qty * p.pack_units * 1000) / 1000, by: 'pack' as const };
     return { units: qty, by: isWeighted(p) ? ('unit' as const) : undefined };
@@ -316,31 +317,22 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
       if (i === -1) return [...c, { product: p, qty: units, by, disc: NO_DISC }];
       return c.map((l, j) => (j === i ? { ...l, qty: Math.round((l.qty + units) * 1000) / 1000 } : l));
     });
-    setFind(''); findRef.current?.focus();
+    setQuick(''); quickRef.current?.focus();
   };
-  const setLine = (idx: number, patchLine: Partial<Line>) => setCart((c) => c.map((x, j) => (j === idx ? { ...x, ...patchLine } : x)));
-  const remove = (idx: number) => setCart((c) => c.filter((_, j) => j !== idx));
-  /** + / −: one whole haaf, one unit, one piece. Going below one removes nothing: use ✕ for that. */
-  const step = (idx: number, dir: 1 | -1) => {
-    const l = cart[idx];
-    const size = hasPack(l.product) && l.by === 'pack' ? l.product.pack_units : 1;
-    const next = Math.round((l.qty + dir * size) * 1000) / 1000;
-    if (next > 0) setLine(idx, { qty: next });
-  };
-  const clear = () => {
-    setCart([]); setCustomer(null); setCustText(''); setAskCustomer(false); setFind(''); setPay(activeMethods[0]?.id ?? 'cash');
-    setSaleDisc(NO_DISC); setSaleDiscOpen(false); setDiscOpen({});
-    findRef.current?.focus();
-  };
+  const setLine = (idx: number, patch: Partial<Line>) => setCart((c) => c.map((x, j) => (j === idx ? { ...x, ...patch } : x)));
   const complete = async () => {
-    if (problem || busy) return;
+    if (!cart.length || busy || badQty || short || needCustomer) {
+      if (needCustomer) addToast('error', 'Choose the customer who owes this sale (Customer, at the top).', 4000);
+      return;
+    }
     const r = await run((key) => post('/sales', {
       business, date: today, customer: customer?.id,
       items: cart.map((l) => ({ product: l.product.id, qty: l.qty, ...discBody(l.disc) })),
       ...discBody(saleDisc),
-      payments: debt ? [] : [{ method: pay, amount: total }],
+      payments: debt ? [] : [{ method, amount: total }],
     }, key), 'Sale completed');
     if (r) {
+      // Ready for the next customer at once: the form empties, the cursor goes back to the product box.
       const saleTotal = total;
       clear(); products.reload(); customers.reload();
       const full = await get(`/sales/${r.id}`).catch(() => null);
@@ -352,183 +344,256 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
     const r = await runCust((key) => post('/customers', { business, name }, key), `${name} added`);
     if (r) { setCustomer({ id: r.id, name }); setCustOpen(false); customers.reload(); }
   };
-  useEffect(() => { findRef.current?.focus(); }, []);
 
-  const unitLabel = (l: Line) => (l.product.wholesale ? l.product.unit : hasPack(l.product) && l.by === 'pack' ? l.product.pack_name : l.product.unit);
-  const shown = (l: Line) => (hasPack(l.product) && l.by === 'pack' ? Math.round((l.qty / l.product.pack_units) * 1000) / 1000 : l.qty);
+  // Keyboard: Ctrl+Enter or F9 completes; Ctrl+Delete removes the last item.
+  /** Fresh product data into the list and the open sale (after its settings changed). */
+  const refreshProducts = async (qtyFor?: Record<string, number>) => {
+    const fresh = await get('/products', { business });
+    products.setData(fresh);
+    setCart((c) => c.map((l) => ({ ...l, product: fresh.find((p: any) => p.id === l.product.id) ?? l.product, qty: qtyFor?.[l.product.id] ?? l.qty })));
+  };
+  /**
+   * One tap: sell this product by weight — 1 nus-rodol = 250 g, the bag from the name ("Rice 50kg") or 25 kg,
+   * stock turned from bags into nus-rodol and the price per nus-rodol from the bag price. Undo or Change after.
+   */
+  const sellByWeight = async (p: any) => {
+    const kg = Number(String(p.name).match(/(\d+(?:[.,]\d+)?)\s*(?:kg|kilo)/i)?.[1]?.replace(',', '.')) || 25;
+    const units = (kg * 1000) / 250;
+    const price = Math.max(1, Math.round(p.sale_price / units));
+    setConverting(p.id);
+    try {
+      await patch(`/products/${p.id}`, {
+        weight: { unit: 'nus-rodol', grams: 250, packName: 'bag', packKg: kg, quick: [1, 2, 3, 4] },
+        ...(p.track_stock && p.stock_qty !== 0 ? { stockIs: 'packs' } : {}), salePrice: price, priceReason: 'Now sold by weight (price per nus-rodol)',
+      });
+      setConverted((c) => ({ ...c, [p.id]: { kg, units, price, packPrice: p.sale_price, unit: p.unit } }));
+      await refreshProducts({ [p.id]: 1 });
+    } catch (e: any) { addToast('error', e.message, 5000); }
+    setConverting(''); quickRef.current?.focus();
+  };
+  const undoWeight = async (p: any) => {
+    const c = converted[p.id];
+    setConverting(p.id);
+    try {
+      await patch(`/products/${p.id}`, { weight: null, stockBack: 'packs', unit: c?.unit, salePrice: c?.packPrice ?? Math.round(p.sale_price * (p.pack_units || 1)), priceReason: 'Back to selling by the bag' });
+      setConverted((x) => { const n = { ...x }; delete n[p.id]; return n; });
+      await refreshProducts({ [p.id]: 1 });
+    } catch (e: any) { addToast('error', e.message, 5000); }
+    setConverting('');
+  };
+  const clear = () => {
+    setCart([]); setCustomer(null); setCustText(''); setDebt(false); setQuick(''); setMethod(activeMethods[0]?.id ?? 'cash'); setSaleDisc(NO_DISC);
+    quickRef.current?.focus();
+  };
+  const completeRef = useRef(complete); completeRef.current = complete;
+  const cartRef = useRef(cart); cartRef.current = cart;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey && e.key === 'Enter') || e.key === 'F9') { e.preventDefault(); completeRef.current(); }
+      if (e.ctrlKey && e.key === 'Delete') { e.preventDefault(); setCart((c) => c.slice(0, -1)); }
+
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  useEffect(() => { quickRef.current?.focus(); }, []);
 
   return (
-    <div className="ph-card sf">
-      <div className="ph-card__head">
-        <h5><ShoppingCart /> New Sale</h5>
-        {cart.length > 0 && <button type="button" className="ph-btn ph-btn--outline-secondary" onClick={clear}><X size={14} /> Start again</button>}
-      </div>
-      {last && (
-        <div className="sf-done">
-          <span><Check size={18} /> Sale #{last.number} saved · <strong>{money(last.total)}</strong></span>
-          <button type="button" className="sf-print" onClick={onPrint}><Printer size={16} /> Print receipt</button>
-        </div>
-      )}
-      <div className="sf-body">
-        {/* 1 — Find the product */}
-        <div className="sf-step"><span className="sf-num">1</span> Find the product</div>
-        <div className="sf-find">
-          <Search size={20} />
-          <input ref={findRef} placeholder="Type the product name…" autoComplete="off" value={find} aria-label="Product"
-            onChange={(e) => setFind(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, matches.length - 1)); }
-              if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
-              if (e.key === 'Enter' && matches[hi]) { e.preventDefault(); add(matches[hi]); }
-            }} />
-          {find && <button type="button" className="sf-find__clear" onClick={() => { setFind(''); findRef.current?.focus(); }} aria-label="Clear the search"><X size={18} /></button>}
-        </div>
-        {matches.length > 0 && (
-          <div className="sf-results">
-            {matches.map((p: any, i: number) => {
-              const e = entry(p);
-              const out = p.track_stock && p.stock_qty <= 0;
-              return (
-                <button key={p.id} type="button" className={`sf-result ${i === hi ? 'on' : ''}`} onMouseEnter={() => setHi(i)} onClick={() => add(p)}>
-                  <span className="sf-result__name">{p.name}{p.wholesale ? <span className="sf-tag sf-tag--ws">Wholesale</span> : null}</span>
-                  <span className="sf-result__meta">
-                    {e.by === 'pack' ? `${money(Math.round(p.pack_units * p.sale_price))} a ${p.pack_name} · ${money(p.sale_price)} a ${p.unit}` : `${money(p.sale_price)} a ${p.unit}`}
-                    {p.track_stock ? <span className={out ? 't-danger' : ''}> · {out ? 'out of stock' : `${isWeighted(p) ? stockShort(p) : num(p.stock_qty)} in stock`}</span> : null}
-                    {['expired', 'soon'].includes(expiryState(p.expiry_date, today) ?? '') && <span className="t-danger"> · {expiryText(p.expiry_date, today)}</span>}
-                  </span>
-                  <span className="sf-result__add"><Plus size={16} /> Add</span>
-                </button>
-              );
-            })}
+    <div className="ph-card ph-sale-form">
+        <div className="ph-card__head">
+          <h5><ShoppingCart /> New Sale</h5>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {last && <span className="ph-last">✓ Sale #{last.number} · {money(last.total)} <button type="button" className="ph-btn ph-btn--outline-secondary" onClick={onPrint}><Printer size={14} /> Receipt</button></span>}
+            {cart.length > 0 && <button type="button" className="ph-btn ph-btn--outline-secondary" onClick={clear}><X size={14} /> Clear</button>}
           </div>
-        )}
-        {needle && !matches.length && !products.loading && <div className="sf-empty">No product called “{term}”. Check the spelling.</div>}
-
-        {/* 2 — Check the items */}
-        {cart.length > 0 && (
-          <>
-            <div className="sf-step"><span className="sf-num">2</span> Check the items</div>
-            <div className="sf-lines">
-              {cart.map((l, idx) => {
-                const d = discOf(l.disc, gross(l));
-                const lineBad = !(l.qty > 0) || (Boolean(l.product.wholesale) && !Number.isInteger(l.qty)) || d > gross(l);
-                const lineShort = Boolean(l.product.track_stock) && l.qty > l.product.stock_qty;
-                const exp = expiryState(l.product.expiry_date, today);
-                return (
-                  <div key={l.product.id} className={`sf-line ${lineBad || lineShort ? 'sf-line--bad' : ''}`}>
-                    <div className="sf-line__top">
-                      <div style={{ minWidth: 0 }}>
-                        <strong className="sf-line__name">{l.product.name}</strong>
-                        <span className={`sf-tag ${l.product.wholesale ? 'sf-tag--ws' : ''}`}>{l.product.wholesale ? 'Wholesale' : 'Retail'}</span>
-                        <div className="sf-line__price">{money(l.product.sale_price)} a {l.product.unit}{isWeighted(l.product) ? ` (${fmtWeight(l.product.unit_grams)})` : ''}</div>
-                      </div>
-                      <button type="button" className="sf-x" onClick={() => remove(idx)} aria-label={`Remove ${l.product.name}`}><X size={20} /></button>
-                    </div>
-                    {hasPack(l.product) && (
-                      // Rice: a whole haaf, or small amounts.
-                      <div className="sf-seg" role="radiogroup" aria-label={`${l.product.name}: sell by`}>
-                        <button type="button" role="radio" aria-checked={l.by === 'pack'} className={l.by === 'pack' ? 'on' : ''}
-                          onClick={() => setLine(idx, { by: 'pack', qty: l.product.pack_units })}>Whole {l.product.pack_name}<small>{fmtWeight(l.product.pack_units * l.product.unit_grams)}</small></button>
-                        <button type="button" role="radio" aria-checked={l.by !== 'pack'} className={l.by !== 'pack' ? 'on' : ''}
-                          onClick={() => setLine(idx, { by: 'unit', qty: 1 })}>By {l.product.unit}<small>{fmtWeight(l.product.unit_grams)}</small></button>
-                      </div>
-                    )}
-                    <div className="sf-line__row">
-                      <div className="sf-stepper">
-                        <button type="button" onClick={() => step(idx, -1)} aria-label={`One less ${unitLabel(l)}`}><Minus size={20} /></button>
-                        <input inputMode={l.product.wholesale || (hasPack(l.product) && l.by === 'pack') ? 'numeric' : 'decimal'} value={shown(l) || ''} aria-label={`${l.product.name}: how many ${unitLabel(l)}`}
-                          onChange={(e) => {
-                            const whole = l.product.wholesale || (hasPack(l.product) && l.by === 'pack');
-                            const v = Number(e.target.value.replace(whole ? /[^0-9]/g : /[^0-9.]/g, '')) || 0;
-                            setLine(idx, { qty: hasPack(l.product) && l.by === 'pack' ? v * l.product.pack_units : v });
-                          }} />
-                        <button type="button" onClick={() => step(idx, 1)} aria-label={`One more ${unitLabel(l)}`}><Plus size={20} /></button>
-                      </div>
-                      <span className="sf-line__unit">{unitLabel(l)}{isWeighted(l.product) && l.qty > 0 ? ` · ${weightOf(l.product, l.qty)}` : ''}</span>
-                      <span className="sf-line__total">{d > 0 && <s>{money(gross(l))}</s>}<strong>{money(net(l))}</strong></span>
-                    </div>
-                    {isWeighted(l.product) && l.by !== 'pack' && !l.product.wholesale && (
-                      <div className="sf-chips">
-                        {quickQty(l.product).map((q) => (
-                          <button key={q} type="button" className={l.qty === q ? 'on' : ''} onClick={() => setLine(idx, { qty: q })}>{num(q)} {l.product.unit}<small>{weightOf(l.product, q)}</small></button>
-                        ))}
-                      </div>
-                    )}
-                    {discOpen[l.product.id] || Number(l.disc.value) > 0 ? (
-                      <div className="sf-disc"><span>Discount</span><DiscInput value={l.disc} onChange={(v) => setLine(idx, { disc: v })} label={`Discount on ${l.product.name}`} />
-                        {d > 0 && <span className={d > gross(l) ? 't-danger' : 'ph-muted'}>−{money(d)}</span>}</div>
-                    ) : (
-                      <button type="button" className="sf-link" onClick={() => setDiscOpen((o) => ({ ...o, [l.product.id]: true }))}>+ Discount</button>
-                    )}
-                    {Boolean(l.product.wholesale) && !Number.isInteger(l.qty) && <div className="sf-warn">Wholesale: whole {l.product.unit} only (1, 2, 3 …).</div>}
-                    {lineShort && <div className="sf-warn">Only {isWeighted(l.product) ? stockShort(l.product) : num(l.product.stock_qty)} in stock.</div>}
-                    {exp === 'expired' && <div className="sf-warn">{expiryText(l.product.expiry_date, today)} — check the date before selling.</div>}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="sf-total">
-              {anyDiscount && <div className="sf-total__row"><span>Before discount on the sale</span><span>{money(subtotal)}</span></div>}
-              {saleDiscOpen || Number(saleDisc.value) > 0 ? (
-                <div className="sf-total__row"><span>Discount on the whole sale</span>
-                  <span className="sf-disc"><DiscInput value={saleDisc} onChange={setSaleDisc} label="Discount on the sale" />{saleDiscount > 0 && <span className={saleDiscount > subtotal ? 't-danger' : 'ph-muted'}>−{money(saleDiscount)}</span>}</span></div>
-              ) : (
-                <button type="button" className="sf-link" onClick={() => setSaleDiscOpen(true)}>+ Discount on the whole sale</button>
+        </div>
+        <div className="ph-modal__body">
+          <div>
+            <label className="ph-label" htmlFor="ph-cust" style={{ color: '#212529' }}>Customer <small>(Optional - defaults to Walk-in)</small></label>
+            <div style={{ position: 'relative' }}>
+              <input id="ph-cust" className="ph-input" placeholder="Search customer..." value={customer ? customer.name : custText} autoComplete="off"
+                onChange={(e) => { setCustomer(null); setCustText(e.target.value); setCustOpen(true); }} onFocus={() => setCustOpen(true)} onBlur={() => setTimeout(() => setCustOpen(false), 150)} />
+              {custOpen && !customer && custText.trim() && (
+                <div className="ph-suggest">
+                  {custMatches.map((c: any) => (
+                    <button key={c.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomer(c); setCustOpen(false); }}>
+                      {c.name} {c.phone && <small className="ph-muted">- {c.phone}</small>}{c.balance > 0 && <small className="t-danger"> · owes {money(c.balance)}</small>}
+                    </button>
+                  ))}
+                  <button type="button" disabled={addingCust} onMouseDown={(e) => e.preventDefault()} onClick={addCustomer}><Plus size={14} /> Add “{custText.trim()}” as a new customer</button>
+                </div>
               )}
-              <div className="sf-total__big"><span>Total</span><strong>{money(total)}</strong></div>
-              {slsh !== null && <div className="sf-total__slsh">= {slsh.toLocaleString('en-US')} SLSH <small>(at {rate!.toLocaleString('en-US')})</small></div>}
             </div>
-          </>
-        )}
+            {customer && <small className="ph-muted">Selected: {customer.name} <button type="button" className="ph-remove" onClick={() => { setCustomer(null); setCustText(''); }} aria-label="Remove customer">✕</button></small>}
+          </div>
 
-        {/* 3 — How did the customer pay? */}
-        {cart.length > 0 && (
-          <>
-            <div className="sf-step"><span className="sf-num">3</span> How did the customer pay?</div>
-            <div className="sf-pay" role="radiogroup" aria-label="How the customer paid">
-              {activeMethods.map((m) => (
-                <button key={m.id} type="button" role="radio" aria-checked={pay === m.id} className={pay === m.id ? 'on' : ''} onClick={() => setPay(m.id)}>{m.name}</button>
-              ))}
-              <button type="button" role="radio" aria-checked={debt} className={`sf-pay__debt ${debt ? 'on' : ''}`} onClick={() => setPay('debt')}><AlertCircle size={16} /> Not paid (debt)</button>
-            </div>
-            {debt || askCustomer || customer ? (
-              <div className="sf-cust">
-                <label htmlFor="sf-cust">{debt ? 'Who owes it? (needed)' : 'Customer'}</label>
-                {customer ? (
-                  <div className="sf-cust__chosen"><strong>{customer.name}</strong>{customer.balance > 0 && <span className="ph-muted"> · owes {money(customer.balance)}</span>}
-                    <button type="button" className="sf-link" onClick={() => { setCustomer(null); setCustText(''); }}>Change</button></div>
-                ) : (
-                  <div style={{ position: 'relative' }}>
-                    <input id="sf-cust" className="ph-input" placeholder="Type the customer's name or phone" value={custText} autoComplete="off" autoFocus={debt}
-                      onChange={(e) => { setCustText(e.target.value); setCustOpen(true); }} onFocus={() => setCustOpen(true)} onBlur={() => setTimeout(() => setCustOpen(false), 150)} />
-                    {custOpen && custText.trim() && (
-                      <div className="ph-suggest">
-                        {custMatches.map((c: any) => (
-                          <button key={c.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomer(c); setCustOpen(false); }}>
-                            {c.name} {c.phone && <small className="ph-muted">- {c.phone}</small>}{c.balance > 0 && <small className="t-danger"> · owes {money(c.balance)}</small>}
-                          </button>
-                        ))}
-                        <button type="button" disabled={addingCust} onMouseDown={(e) => e.preventDefault()} onClick={addCustomer}><Plus size={14} /> New customer: “{custText.trim()}”</button>
-                      </div>
-                    )}
-                  </div>
-                )}
+          <div className="ph-card">
+            <div className="ph-card__head"><h6><PlusCircle /> Add Product</h6></div>
+            <div className="ph-card__body">
+              <div className="ph-group">
+                <span className="ph-group-text"><Search size={16} /></span>
+                <input ref={quickRef} className="ph-input ph-input--lg" placeholder='Type product, qty (e.g., "rice 2")' autoComplete="off" value={quick} aria-label="Product"
+                  onChange={(e) => setQuick(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, matches.length - 1)); }
+                    if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
+                    if (e.key === 'Enter' && !e.ctrlKey && matches[hi]) { e.preventDefault(); add(matches[hi]); }
+                    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setQuick(''); }
+                  }} />
+                <button type="button" className="ph-btn ph-btn--success" disabled={!matches[hi]} onClick={() => matches[hi] && add(matches[hi])}>Add</button>
               </div>
-            ) : (
-              <button type="button" className="sf-link" onClick={() => setAskCustomer(true)}>+ Customer name (optional)</button>
-            )}
-            <button type="button" className="sf-complete" disabled={busy || Boolean(problem)} onClick={complete}>
-              <Check size={22} /> {busy ? 'Saving…' : problem || (debt ? `Save sale on debt — ${money(total)}` : `Complete sale — ${money(total)}`)}
-            </button>
-          </>
+              {matches.length > 0 && (
+                <div className="ph-suggest ph-suggest--inline">
+                  {matches.map((p: any, i: number) => (
+                    <button key={p.id} type="button" className={i === hi ? 'on' : ''} onMouseEnter={() => setHi(i)} onClick={() => add(p)}>
+                      <strong>{p.name}</strong> - {entry(p).by === 'pack' ? `${num(qty)} ${p.pack_name} (${weightOf(p, entry(p).units)})` : qtyText(p, entry(p).units)} @ {money(p.sale_price)}{entry(p).by === 'pack' ? `/${p.unit}` : ''} = {money(Math.round(entry(p).units * p.sale_price))}
+                      {p.wholesale ? <span className="ph-badge ph-badge--purple" style={{ marginLeft: 6 }}>Wholesale</span> : null}
+                      {p.track_stock ? <span className={p.stock_qty <= 0 ? 'out' : 'ph-muted'} style={{ fontSize: 13 }}> · {p.stock_qty <= 0 ? 'out of stock' : `${num(p.stock_qty)} in stock`}</span> : null}
+                      {['expired', 'soon'].includes(expiryState(p.expiry_date, today) ?? '') && <span className="out" style={{ fontSize: 13 }}> · {expiryText(p.expiry_date, today)}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {needle && !matches.length && !products.loading && <div className="ph-hint">No product matches “{term}”.</div>}
+              <div className="ph-hint"><kbd>Enter</kbd> Add to cart<span className="sep">|</span><kbd>↑</kbd><kbd>↓</kbd> Navigate<span className="sep">|</span><kbd>Esc</kbd> Clear<span className="sep">|</span>“rice 1” = 1 haaf · “rice 1x” = 1 nus-rodol · “rice 4x4” = 16</div>
+            </div>
+          </div>
+
+          {cart.length > 0 && (
+            <div className="ph-card">
+              <div className="ph-card__head"><h6>Sale Items</h6><span className="ph-badge ph-badge--primary">{cart.length} item{cart.length !== 1 ? 's' : ''}</span></div>
+              <div className="ph-card__body">
+                <div className="ph-table-wrap">
+                  <table className="ph-table ph-cart-table">
+                    <thead><tr><th>Product</th><th>Unit Type</th><th>Quantity</th><th>Unit Price</th><th>Discount</th><th>Subtotal</th><th></th></tr></thead>
+                    <tbody>
+                      {cart.map((l, idx) => (
+                        <tr key={l.product.id}>
+                          <td>{l.product.name}{l.product.track_stock ? <div className="small ph-muted">{isWeighted(l.product) ? qtyText(l.product, l.product.stock_qty) : num(l.product.stock_qty)} in stock</div> : null}
+                            {['expired', 'soon'].includes(expiryState(l.product.expiry_date, today) ?? '') && <span className={`ph-badge ${expiryState(l.product.expiry_date, today) === 'expired' ? 'ph-badge--danger' : 'ph-badge--warning'}`} style={{ marginTop: 4 }}>{expiryText(l.product.expiry_date, today)}</span>}
+                            {!isWeighted(l.product) && !l.product.wholesale && can('catalog') && l.product.track_stock ? (
+                              <button type="button" className="ph-weight-btn" disabled={converting === l.product.id} onClick={() => sellByWeight(l.product)}>⚖ {converting === l.product.id ? 'Changing…' : 'Sell by weight'}</button>
+                            ) : null}
+                            {converted[l.product.id] && isWeighted(l.product) && (
+                              <div className="ph-weight-done">
+                                Sold by weight now: 1 bag ({num(converted[l.product.id].kg)} kg) = {num(converted[l.product.id].units)} nus-rodol, {money(converted[l.product.id].price)} each.{' '}
+                                <button type="button" className="ph-weight-link" style={{ display: 'inline' }} onClick={() => setSetup(l.product)}>Change</button>{' · '}
+                                <button type="button" className="ph-weight-link" style={{ display: 'inline' }} disabled={converting === l.product.id} onClick={() => undoWeight(l.product)}>Undo</button>
+                              </div>
+                            )}</td>
+                          <td className="ph-cart-unit">
+                            <span className="ph-badge ph-badge--unit">{isWeighted(l.product) ? qtyText(l.product, 1).replace(/^1 /, '') : l.product.unit}</span>
+                            <span className={`ph-badge ${l.product.wholesale ? 'ph-badge--purple' : 'ph-badge--secondary'}`} style={{ marginLeft: 4 }}>{l.product.wholesale ? 'Wholesale' : 'Retail'}</span>
+                          </td>
+                          <td>
+                            {l.product.wholesale ? (
+                              // Wholesale: whole units only — no splitting, no decimals.
+                              <div className="ph-quick">
+                                <input className="ph-qty" inputMode="numeric" value={l.qty || ''} aria-label={`${l.product.name} quantity (whole ${l.product.unit})`}
+                                  onChange={(e) => setLine(idx, { qty: Number(e.target.value.replace(/[^0-9]/g, '')) || 0 })} />
+                                <small className="ph-muted">whole {l.product.unit}</small>
+                              </div>
+                            ) : isWeighted(l.product) ? (
+                              <div className="ph-quick">
+                                {hasPack(l.product) && (
+                                  <span className="ph-by" role="radiogroup" aria-label={`${l.product.name}: sell by`}>
+                                    {(['pack', 'unit'] as const).map((b) => (
+                                      <button key={b} type="button" role="radio" aria-checked={(l.by ?? 'unit') === b} className={(l.by ?? 'unit') === b ? 'on' : ''}
+                                        onClick={() => setLine(idx, { by: b, qty: b === 'pack' ? l.product.pack_units : 1 })}>{b === 'pack' ? l.product.pack_name : l.product.unit}</button>
+                                    ))}
+                                  </span>
+                                )}
+                                {hasPack(l.product) && l.by === 'pack' ? (
+                                  // Whole packs: 1 = 1 haaf (25 kg).
+                                  <>
+                                    <input className="ph-qty" inputMode="decimal" value={l.qty ? num(l.qty / l.product.pack_units) : ''} aria-label={`${l.product.name}: how many ${l.product.pack_name}`}
+                                      onChange={(e) => setLine(idx, { qty: Math.round((Number(e.target.value.replace(/[^0-9.]/g, '')) || 0) * l.product.pack_units * 1000) / 1000 })} />
+                                    <small className="ph-muted">{l.product.pack_name} · {weightOf(l.product, l.qty)}</small>
+                                  </>
+                                ) : (
+                                  // Retail: 1× 2× 3× 4× (the product's quick buttons), or any amount typed — "4x4" = 16.
+                                  <>
+                                    {quickQty(l.product).map((q) => (
+                                      <button key={q} type="button" className={l.qty === q ? 'on' : ''} onClick={() => { setLine(idx, { qty: q }); quickRef.current?.focus(); }}
+                                        aria-label={`${l.product.name}: ${qtyText(l.product, q)}`}>{q}×<small>{weightOf(l.product, q)}</small></button>
+                                    ))}
+                                    <input className="ph-qty" inputMode="text" defaultValue={l.qty || ''} key={`${l.product.id}-${l.qty}`} aria-label={`${l.product.name} quantity`} title="Other amount (e.g. 4x4)"
+                                      onBlur={(e) => setLine(idx, { qty: qtyInput(e.target.value) })} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+                                  </>
+                                )}
+                              </div>
+                            ) : (
+                              <input className="ph-qty" inputMode="decimal" value={l.qty || ''} aria-label={`${l.product.name} quantity`}
+                                onChange={(e) => setLine(idx, { qty: Number(e.target.value.replace(/[^0-9.]/g, '')) || 0 })} />
+                            )}
+                          </td>
+                          <td>{money(l.product.sale_price)}{isWeighted(l.product) && <small className="ph-muted" style={{ display: 'block' }}>per {l.product.unit}</small>}</td>
+                          <td><DiscInput value={l.disc} onChange={(d) => setLine(idx, { disc: d })} label={`Discount on ${l.product.name}`} />
+                            {discOf(l.disc, gross(l)) > 0 && <small className={discOf(l.disc, gross(l)) > gross(l) ? 't-danger' : 'ph-muted'} style={{ display: 'block' }}>−{money(discOf(l.disc, gross(l)))}</small>}</td>
+                          <td>{discOf(l.disc, gross(l)) > 0 && <s className="ph-muted" style={{ display: 'block', fontSize: 12 }}>{money(gross(l))}</s>}<strong>{money(net(l))}</strong>{isWeighted(l.product) && l.qty > 0 && <span className="ph-weight">{weightOf(l.product, l.qty)}</span>}</td>
+                          <td className="ph-cart-remove"><button type="button" className="ph-remove" onClick={() => setCart((c) => c.filter((_, j) => j !== idx))} title="Remove" aria-label={`Remove ${l.product.name}`}>✕</button></td>
+                        </tr>
+                      ))}
+                      {(saleDiscount > 0 || cart.some((l) => discOf(l.disc, gross(l)) > 0)) && <tr className="ph-slsh-row"><th colSpan={5} style={{ textAlign: 'right' }}>Subtotal:</th><th colSpan={2}>{money(subtotal)}</th></tr>}
+                      <tr className="ph-slsh-row"><th colSpan={5} style={{ textAlign: 'right' }}>Discount on the sale:</th>
+                        <th colSpan={2}><DiscInput value={saleDisc} onChange={setSaleDisc} label="Discount on the sale" />{saleDiscount > 0 && <small className={saleDiscount > subtotal ? 't-danger' : 'ph-muted'} style={{ display: 'block' }}>−{money(saleDiscount)}</small>}</th></tr>
+                      <tr className="ph-total-row"><th colSpan={5} style={{ textAlign: 'right' }}>Total:</th><th colSpan={2}>{money(total)}</th></tr>
+                      {cart.some((l) => isWeighted(l.product)) && (
+                        <tr className="ph-slsh-row"><th colSpan={5} style={{ textAlign: 'right' }}>Total weight (items sold by weight):</th>
+                          <th colSpan={2}>{fmtWeight(cart.reduce((g, l) => g + (isWeighted(l.product) ? l.qty * l.product.unit_grams : 0), 0))}</th></tr>
+                      )}
+                      {slsh !== null && <tr className="ph-slsh-row"><th colSpan={5} style={{ textAlign: 'right' }}>SLSH Equivalent:</th><th colSpan={2}>{slsh.toLocaleString('en-US')} SLSH</th></tr>}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="ph-hint" style={{ justifyContent: 'center' }}><kbd>Ctrl</kbd>+<kbd>Delete</kbd> to remove last item</div>
+                {notWhole && <div className="ph-alert ph-alert--danger" style={{ marginTop: 10 }}>{notWhole.product.name} is sold wholesale: whole {notWhole.product.unit} only (1, 2, 3 …).</div>}
+                {badDisc && <div className="ph-alert ph-alert--danger" style={{ marginTop: 10 }}>A discount is more than the amount (or over 100%).</div>}
+                {short && <div className="ph-alert ph-alert--danger" style={{ marginTop: 10 }}>Only {num(short.product.stock_qty)} {short.product.unit} of {short.product.name} in stock.</div>}
+                {cart.some((l) => expiryState(l.product.expiry_date, today) === 'expired') && <div className="ph-alert ph-alert--warning" style={{ marginTop: 10 }}>
+                  Expired: {cart.filter((l) => expiryState(l.product.expiry_date, today) === 'expired').map((l) => l.product.name).join(', ')} — check the date on the item before selling.</div>}
+              </div>
+            </div>
+          )}
+
+          <div className="ph-row-2">
+            <div>
+              <label className="ph-label" htmlFor="ph-pay" style={{ color: '#212529' }}>Payment Method</label>
+              <select id="ph-pay" className="ph-select" value={method} disabled={debt} onChange={(e) => setMethod(e.target.value)}>
+                {activeMethods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="ph-label" style={{ color: '#212529' }}>Expected SLSH (Auto-calculated)</label>
+              <div className="ph-group">
+                <span className="ph-group-text">SLSH</span>
+                <input className="ph-input" readOnly value={slsh === null ? '—' : slsh.toLocaleString('en-US')} aria-label="Expected SLSH" />
+                <span className="ph-group-text"><small className="ph-muted">{rate ? `@ ${rate.toLocaleString('en-US')} rate` : 'no rate set'}</small></span>
+              </div>
+              <small className="ph-muted">System automatically calculates from admin's daily rate</small>
+            </div>
+          </div>
+          <label className="ph-check"><input type="checkbox" checked={debt} onChange={(e) => setDebt(e.target.checked)} /><AlertCircle /> Customer did not pay (Mark as DEBT)</label>
+          {needCustomer && <div className="ph-alert ph-alert--warning">Choose the customer who owes it in <strong>Customer</strong> above (or add a new one).</div>}
+        </div>
+        {setup && (
+          <ProductModal product={setup} view="products" categories={[]} onClose={() => setSetup(null)} onDone={async () => {
+            // The product's new settings apply to this sale at once (quick buttons, price per unit).
+            const fresh = await get('/products', { business });
+            products.setData(fresh);
+            setCart((c) => c.map((l) => ({ ...l, product: fresh.find((p: any) => p.id === l.product.id) ?? l.product })));
+            setSetup(null); quickRef.current?.focus();
+          }} />
         )}
-      </div>
+        <div className="ph-modal__foot">
+          <div className="ph-hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> or <kbd>F9</kbd> to complete sale</div>
+          <button type="button" className="ph-btn ph-btn--primary" disabled={busy || !cart.length || badQty || Boolean(short) || needCustomer} onClick={complete}>
+            <Check size={18} /> {busy ? 'Saving…' : `Complete Sale ${cart.length ? money(total) : ''} (Ctrl+Enter)`}
+          </button>
+        </div>
     </div>
   );
 }
-
-/** "300 nus-rodol (3 haaf)". */
-const stockShort = (p: any) => `${num(p.stock_qty)} ${p.unit}${hasPack(p) ? ` (${num(p.stock_qty / p.pack_units, 2)} ${p.pack_name})` : ''}`;
 
 /** A discount box: a number and % or $ (tap to switch). */
 function DiscInput({ value, onChange, label }: { value: Disc; onChange: (d: Disc) => void; label: string }) {
