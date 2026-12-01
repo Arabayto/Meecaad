@@ -115,10 +115,17 @@ export function Money({ c, signed, strong }: { c: number | null | undefined; sig
   return <span className="money" style={{ color, fontWeight: strong ? 700 : undefined }}>{signed && v > 0 ? '+' : ''}{money(v)}</span>;
 }
 
+/** Money box: digits and one dot, never more than 2 decimals (a long value such as 0.4791666 is shown as 0.48). */
+const money2 = (v: string) => {
+  const t = String(v ?? '').replace(/[^0-9.]/g, '');
+  const [whole, ...rest] = t.split('.');
+  return rest.length ? `${whole}.${rest.join('').slice(0, 2)}` : whole;
+};
 export function MoneyInput({ value, onChange, id, placeholder = '0.00', autoFocus }: { value: string; onChange: (v: string) => void; id?: string; placeholder?: string; autoFocus?: boolean }) {
+  const shown = /\.\d{3,}/.test(String(value)) && Number.isFinite(Number(value)) ? Number(value).toFixed(2) : value;
   return (
-    <input id={id} className="form-input" inputMode="decimal" value={value} placeholder={placeholder} autoFocus={autoFocus}
-      onFocus={(e) => e.target.select()} onChange={(e) => onChange(e.target.value.replace(/[^0-9.]/g, ''))} />
+    <input id={id} className="form-input" inputMode="decimal" value={shown} placeholder={placeholder} autoFocus={autoFocus}
+      onFocus={(e) => e.target.select()} onChange={(e) => onChange(money2(e.target.value))} />
   );
 }
 
