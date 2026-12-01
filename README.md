@@ -89,6 +89,10 @@ On the product form, tick **Has retail (several prices)**: give the small unit (
 
 A price left empty means the product is not sold that way (e.g. sugar with retail and sack only has no half sack). On the sale line everything is one row of buttons: `1× 2× 3× [kg] ½ sack 1 sack`, with − / + for how many half sacks or sacks. Stock goes down by the weight sold; the receipt shows e.g. "2 half sack (50 kg) × $16". Products set up before keep working (a whole pack at the retail price × pack size) until their prices are filled in.
 
+## Sold as one item: retail and wholesale price (store)
+
+For goods sold by count (soap, oil, drinks…), tick **Sold as one item** on the product form and fill a **retail** and/or **wholesale** price per piece (only the ones you sell). At the till the line has **Retail / Wholesale** buttons and the quantity (1, 2, 3 … — for wholesale just raise the quantity, e.g. 24). Stock goes down by the pieces sold; the receipt shows e.g. "24 pcs × $0.40 (wholesale)".
+
 ## Unfinished sale kept (store)
 
 Items, quantities, discounts, the customer and the payment method of a sale not yet completed are kept on that device: going to another page (or refreshing) and coming back brings the sale back. Completing or *Clear* empties it. The **kg** box works out the price while you type. The store's **Daily Closing** page was removed — the day's money is checked in **Xisaab Xidh**.

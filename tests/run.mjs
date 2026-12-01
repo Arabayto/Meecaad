@@ -1383,6 +1383,24 @@ try {
     assert.equal(inv1 - inv0, 300 * 28 - 300 * 25, 'stock value follows the new cost');
   });
 
+  await step('sold as one item (soap): retail and wholesale price per piece, sold by count', async () => {
+    const soap = (await owner.post('/products', { business: 'store', name: 'Soap bar', kind: 'item', unit: 'pcs', multiPrice: true, pieces: true, salePrice: 50, packPrice: 40, openingQty: 100, openingCost: 30 })).id;
+    let p = (await owner.get('/products?business=store')).find((x) => x.id === soap);
+    assert.deepEqual([p.multi_price, p.sale_price, p.pack_price, p.pack_units, p.unit_grams, p.half_price], [1, 50, 40, 1, null, null]);
+    const sid = (await owner.post('/sales', { business: 'store', items: [{ product: soap, qty: 2 }, { product: soap, tier: 'whole', count: 24 }], payments: [{ method: 'cash', amount: 100 + 960 }] })).id;
+    const sale = await owner.get(`/sales/${sid}`);
+    assert.deepEqual(sale.items.map((i) => [i.tier, i.qty, i.line_total, i.mode]), [['retail', 2, 100, 'retail'], ['whole', 24, 960, 'wholesale']]);
+    assert.equal((await owner.get('/products?business=store')).find((x) => x.id === soap).stock_qty, 74);
+    assert.equal((await owner.call('POST', '/sales', { business: 'store', items: [{ product: soap, tier: 'half', count: 1 }], payments: [{ method: 'cash', amount: 20 }] })).status, 400, 'no half');
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'No price soap', kind: 'item', multiPrice: true, pieces: true, salePrice: 0 })).status, 400);
+    // Only wholesale: no retail sales. Untick: back to one price.
+    await owner.patch(`/products/${soap}`, { multiPrice: true, pieces: true, salePrice: 0, packPrice: 40 });
+    assert.equal((await owner.call('POST', '/sales', { business: 'store', items: [{ product: soap, qty: 1 }], payments: [{ method: 'cash', amount: 0 }] })).status, 400, 'no retail price');
+    await owner.patch(`/products/${soap}`, { multiPrice: false, salePrice: 50 });
+    p = (await owner.get('/products?business=store')).find((x) => x.id === soap);
+    assert.deepEqual([p.multi_price, p.pack_price, p.pack_units, p.stock_qty], [0, null, null, 74]);
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.
