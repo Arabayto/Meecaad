@@ -39,11 +39,23 @@ export function weightConfig(w: any): WeightConfig | null | undefined {
  * The half-pack and whole-pack prices (cents, or null when not sold that way). Each is set on its own —
  * never worked out from another. Needs the product sold by weight, and a pack size for half / whole.
  */
-/** Sold as one item: retail (salePrice) and wholesale (packPrice), each per piece; at least one. */
+/**
+ * Sold as one item: retail (salePrice, one piece), an offer (offerPrice for offerQty pieces, e.g. 6 for $5) and
+ * wholesale (packPrice for packQty pieces, e.g. a carton of 24). Each price set on its own; at least one.
+ */
 function piecePrices(b: any, retail: number) {
-  const whole = b.packPrice === undefined || b.packPrice === null || b.packPrice === '' || Number(b.packPrice) === 0 ? null : cents(b.packPrice, 'Wholesale price', { min: 1 });
-  if (!retail && !whole) throw bad('Fill at least one price: retail or wholesale');
-  return { whole };
+  const opt = (v: unknown, name: string) => (v === undefined || v === null || v === '' || Number(v) === 0 ? null : cents(v, name, { min: 1 }));
+  const count = (v: unknown, name: string) => {
+    const n = Number(v);
+    if (!(Number.isInteger(n) && n >= 1 && n <= 100000)) throw bad(`${name}: how many pieces (a whole number)`);
+    return n;
+  };
+  const offer = opt(b.offerPrice, 'Offer price');
+  const whole = opt(b.packPrice, 'Wholesale price');
+  const offerQty = offer ? count(b.offerQty, 'Offer quantity') : null;
+  const packQty = whole ? count(b.packQty, 'Wholesale quantity') : null;
+  if (!retail && !offer && !whole) throw bad('Fill at least one price: retail, offer or wholesale');
+  return { offer, offerQty, whole, packQty, packName: whole ? (str(b.packName, 'Wholesale pack', { max: 20 }) ?? 'carton') : null };
 }
 
 function threePrices(b: any, w: { pack_units: number | null } | null, retail: number) {
@@ -113,10 +125,10 @@ export async function createProduct(ctx: Ctx) {
   if (kind === 'item' && bool(b.multiPrice) && bool(b.pieces) && !w) {
     // Sold as one item (soap, oil…): a retail price and a wholesale price, each per piece.
     const pr = piecePrices(b, Number(cents(b.salePrice ?? 0, 'Retail price')));
-    tx.run('UPDATE products SET multi_price = 1, half_price = NULL, pack_price = ?, pack_units = 1, pack_name = unit WHERE id = ?', pr.whole, id);
+    tx.run('UPDATE products SET multi_price = 1, half_price = ?, offer_units = ?, pack_price = ?, pack_units = ?, pack_name = ? WHERE id = ?', pr.offer, pr.offerQty, pr.whole, pr.packQty, pr.packName, id);
   } else if (kind === 'item' && bool(b.multiPrice)) {
     const pr = threePrices(b, w ?? null, Number(cents(b.salePrice ?? 0, 'Retail price')));
-    tx.run('UPDATE products SET multi_price = 1, half_price = ?, pack_price = ? WHERE id = ?', pr.half, pr.whole, id);
+    tx.run('UPDATE products SET multi_price = 1, half_price = ?, pack_price = ?, offer_units = NULL WHERE id = ?', pr.half, pr.whole, id);
   }
   if (openingQty > 0) {
     const value = Math.round(openingQty * openingCost);
@@ -346,15 +358,15 @@ export async function updateProduct(ctx: Ctx) {
     if (bool(b.multiPrice) && bool(b.pieces)) {
       if (w || (w === undefined && p.unit_grams > 0)) throw bad('Untick "Has retail (several prices)" to sell it as one item');
       const pr = piecePrices(b, price);
-      tx.run('UPDATE products SET multi_price = 1, half_price = NULL, pack_price = ?, pack_units = 1, pack_name = unit WHERE id = ?', pr.whole, p.id);
+      tx.run('UPDATE products SET multi_price = 1, half_price = ?, offer_units = ?, pack_price = ?, pack_units = ?, pack_name = ? WHERE id = ?', pr.offer, pr.offerQty, pr.whole, pr.packQty, pr.packName, p.id);
     } else if (w !== null && bool(b.multiPrice)) {
       const cfg = w ?? (p.unit_grams > 0 ? { pack_units: p.pack_units } : null);
       const pr = threePrices(b, cfg as any, price);
-      tx.run('UPDATE products SET multi_price = 1, half_price = ?, pack_price = ? WHERE id = ?', pr.half, pr.whole, p.id);
+      tx.run('UPDATE products SET multi_price = 1, half_price = ?, pack_price = ?, offer_units = NULL WHERE id = ?', pr.half, pr.whole, p.id);
     } else {
-      tx.run('UPDATE products SET multi_price = 0, half_price = NULL, pack_price = NULL WHERE id = ?', p.id);
+      tx.run('UPDATE products SET multi_price = 0, half_price = NULL, pack_price = NULL, offer_units = NULL WHERE id = ?', p.id);
       // No longer sold as one item with two prices: drop its piece "pack".
-      tx.run('UPDATE products SET pack_units = NULL, pack_name = NULL WHERE id = ? AND unit_grams IS NULL', p.id);
+      tx.run('UPDATE products SET pack_units = NULL, pack_name = NULL, offer_units = NULL WHERE id = ? AND unit_grams IS NULL', p.id);
     }
   }
   // Wholesale (whole units only) and sold by weight do not go together.

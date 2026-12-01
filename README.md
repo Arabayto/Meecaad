@@ -89,9 +89,14 @@ On the product form, tick **Has retail (several prices)**: give the small unit (
 
 A price left empty means the product is not sold that way (e.g. sugar with retail and sack only has no half sack). On the sale line everything is one row of buttons: `1× 2× 3× [kg] ½ sack 1 sack`, with − / + for how many half sacks or sacks. Stock goes down by the weight sold; the receipt shows e.g. "2 half sack (50 kg) × $16". Products set up before keep working (a whole pack at the retail price × pack size) until their prices are filled in.
 
-## Sold as one item: retail and wholesale price (store)
+## Sold as one item: piece, offer, carton (store)
 
-For goods sold by count (soap, oil, drinks…), tick **Sold as one item** on the product form and fill a **retail** and/or **wholesale** price per piece (only the ones you sell). At the till the line has **Retail / Wholesale** buttons and the quantity (1, 2, 3 … — for wholesale just raise the quantity, e.g. 24). Stock goes down by the pieces sold; the receipt shows e.g. "24 pcs × $0.40 (wholesale)".
+For goods sold by the piece (coca-cola, soap, oil…), tick **Sold as one item (several prices)** — the same form as the sacked products: what one item is (pcs), the **offer** size (e.g. 6) and the **wholesale pack** and its size (carton of 24), then fill only the prices you sell, each set on its own:
+- **Retail** — one piece ($1): 1 = $1, 2 = $2, 4 = $4.
+- **Offer** — e.g. 6 for $5. An offer, not a discount: the sale shows $5 and stock goes down by 6.
+- **Wholesale** — e.g. a carton of 24 for $20.
+
+At the till the line has one row of buttons — `1 pcs $1` `Offer 6 $5` `1 carton (24) $20` — and − / + for how many. The receipt shows e.g. "2 × offer (12 pcs) × $5.00".
 
 ## Unfinished sale kept (store)
 

@@ -57,8 +57,10 @@ export function discountOf(src: any, gross: number, name: string): { amount: num
 
 /** The price of half a pack or a whole pack, or null when the product is not sold that way. */
 export function tierPrice(p: any, tier: 'half' | 'whole'): number | null {
-  if (!(p.pack_units > 0) || p.wholesale) return null;
-  if (tier === 'half') return p.multi_price && p.half_price > 0 ? p.half_price : null;
+  if (p.wholesale) return null;
+  // half = half a sack, or for goods sold as one item the offer (offer_units pieces).
+  if (tier === 'half') return p.multi_price && p.half_price > 0 && (p.offer_units > 0 || p.pack_units > 0) ? p.half_price : null;
+  if (!(p.pack_units > 0)) return null;
   if (p.pack_price > 0) return p.pack_price;
   // Products set up before the three prices: a whole pack at the retail price (1 haaf = 100 nus-rodol).
   return p.multi_price ? null : Math.round(p.pack_units * p.sale_price);
@@ -80,12 +82,12 @@ export async function prepareSale(ctx: Ctx, b: any) {
     const tier = i.tier === 'half' || i.tier === 'whole' ? i.tier : 'retail';
     let q: number, gross: number, price: number, tierQty: number | null = null;
     if (tier !== 'retail') {
-      const what = `${tier === 'half' ? 'half ' : ''}${p.pack_name ?? 'pack'}`;
+      const what = tier === 'half' && p.offer_units > 0 ? `offer of ${p.offer_units}` : `${tier === 'half' ? 'half ' : ''}${p.pack_name ?? 'pack'}`;
       const each = tierPrice(p, tier);
       if (each === null) throw bad(`${p.name} is not sold by the ${what}`);
       const n = qty(i.count, `How many ${what} of ${p.name}`, { positive: true });
       if (!Number.isInteger(n)) throw bad(`${p.name}: whole numbers of ${what} only (1, 2, 3 …)`);
-      q = round3(n * p.pack_units * (tier === 'half' ? 0.5 : 1));
+      q = round3(n * (tier === 'half' ? (p.offer_units > 0 ? p.offer_units : p.pack_units / 2) : p.pack_units));
       gross = n * each; price = Math.round(gross / q); tierQty = n;
     } else {
       if (p.multi_price && !(p.sale_price > 0)) throw bad(`${p.name} is not sold in small amounts (it has no retail price)`);
@@ -169,7 +171,7 @@ export async function getSale(ctx: Ctx) {
   if (!s) throw new HttpError(404, 'Sale not found');
   bizScope(ctx, s.business_id);
   const [items, payments, returns] = await Promise.all([
-    all(ctx.db, 'SELECT si.*, p.unit, p.unit_grams, p.pack_name, p.pack_units FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = ? ORDER BY si.rowid', s.id),
+    all(ctx.db, 'SELECT si.*, p.unit, p.unit_grams, p.pack_name, p.pack_units, p.offer_units FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = ? ORDER BY si.rowid', s.id),
     all(ctx.db, 'SELECT sp.*, pm.name AS method_name FROM sale_payments sp JOIN payment_methods pm ON pm.id = sp.method_id WHERE sale_id = ?', s.id),
     all(ctx.db, `SELECT r.*, pm.name AS refund_method_name, u.full_name AS created_by_name FROM sale_returns r LEFT JOIN payment_methods pm ON pm.id = r.refund_method_id
                  JOIN users u ON u.id = r.created_by WHERE sale_id = ? ORDER BY r.created_at`, s.id),

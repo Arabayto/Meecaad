@@ -24,7 +24,7 @@ export function SaleReceipt({ sale }: { sale: any }) {
             <tr key={i.id}>
               <td>{i.name}{i.mode && sale.business_id === 'store' ? <span className="muted"> · {i.mode === 'wholesale' ? 'Wholesale' : 'Retail'}</span> : null}
                 <div className="muted">{(i.tier === 'half' || i.tier === 'whole') && !i.unit_grams
-                  ? `${num(i.tier_qty)} ${i.unit} × ${money(Math.round((i.line_total + (i.discount ?? 0)) / i.tier_qty))} (wholesale)`
+                  ? `${num(i.tier_qty)} × ${i.tier === 'half' ? 'offer' : i.pack_name ?? 'pack'} (${num(i.qty)} ${i.unit}) × ${money(Math.round((i.line_total + (i.discount ?? 0)) / i.tier_qty))}`
                   : i.tier === 'half' || i.tier === 'whole'
                   ? `${num(i.tier_qty)} ${i.tier === 'half' ? 'half ' : ''}${i.pack_name ?? 'pack'} (${qtyText(i, i.qty)}) × ${money(Math.round((i.line_total + (i.discount ?? 0)) / i.tier_qty))}`
                   : `${isWeighted(i) ? qtyText(i, i.qty) : `${num(i.qty)}${i.mode === 'wholesale' && i.unit ? ` ${i.unit}` : ''}`} × ${money(i.unit_price)}`}{i.returned_qty > 0 ? ` · returned ${num(i.returned_qty)}` : ''}</div>

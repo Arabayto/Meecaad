@@ -1383,22 +1383,27 @@ try {
     assert.equal(inv1 - inv0, 300 * 28 - 300 * 25, 'stock value follows the new cost');
   });
 
-  await step('sold as one item (soap): retail and wholesale price per piece, sold by count', async () => {
-    const soap = (await owner.post('/products', { business: 'store', name: 'Soap bar', kind: 'item', unit: 'pcs', multiPrice: true, pieces: true, salePrice: 50, packPrice: 40, openingQty: 100, openingCost: 30 })).id;
-    let p = (await owner.get('/products?business=store')).find((x) => x.id === soap);
-    assert.deepEqual([p.multi_price, p.sale_price, p.pack_price, p.pack_units, p.unit_grams, p.half_price], [1, 50, 40, 1, null, null]);
-    const sid = (await owner.post('/sales', { business: 'store', items: [{ product: soap, qty: 2 }, { product: soap, tier: 'whole', count: 24 }], payments: [{ method: 'cash', amount: 100 + 960 }] })).id;
+  await step('sold as one item: 1 piece, an offer (6 for $5) and a carton (24 for $20), each its own price; stock by the piece', async () => {
+    const cola = (await owner.post('/products', { business: 'store', name: 'Coca-cola', kind: 'item', multiPrice: true, pieces: true, unit: 'pcs', salePrice: 100,
+      offerQty: 6, offerPrice: 500, packName: 'carton', packQty: 24, packPrice: 2000, openingQty: 100, openingCost: 60 })).id;
+    let p = (await owner.get('/products?business=store')).find((x) => x.id === cola);
+    assert.deepEqual([p.multi_price, p.sale_price, p.half_price, p.offer_units, p.pack_price, p.pack_units, p.pack_name, p.unit_grams], [1, 100, 500, 6, 2000, 24, 'carton', null]);
+    // 4 single (4 × $1), 2 offers (12 pcs for $10), 1 carton (24 pcs for $20).
+    const sid = (await owner.post('/sales', { business: 'store', items: [{ product: cola, qty: 4 }, { product: cola, tier: 'half', count: 2 }, { product: cola, tier: 'whole', count: 1 }],
+      payments: [{ method: 'cash', amount: 400 + 1000 + 2000 }] })).id;
     const sale = await owner.get(`/sales/${sid}`);
-    assert.deepEqual(sale.items.map((i) => [i.tier, i.qty, i.line_total, i.mode]), [['retail', 2, 100, 'retail'], ['whole', 24, 960, 'wholesale']]);
-    assert.equal((await owner.get('/products?business=store')).find((x) => x.id === soap).stock_qty, 74);
-    assert.equal((await owner.call('POST', '/sales', { business: 'store', items: [{ product: soap, tier: 'half', count: 1 }], payments: [{ method: 'cash', amount: 20 }] })).status, 400, 'no half');
-    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'No price soap', kind: 'item', multiPrice: true, pieces: true, salePrice: 0 })).status, 400);
-    // Only wholesale: no retail sales. Untick: back to one price.
-    await owner.patch(`/products/${soap}`, { multiPrice: true, pieces: true, salePrice: 0, packPrice: 40 });
-    assert.equal((await owner.call('POST', '/sales', { business: 'store', items: [{ product: soap, qty: 1 }], payments: [{ method: 'cash', amount: 0 }] })).status, 400, 'no retail price');
-    await owner.patch(`/products/${soap}`, { multiPrice: false, salePrice: 50 });
-    p = (await owner.get('/products?business=store')).find((x) => x.id === soap);
-    assert.deepEqual([p.multi_price, p.pack_price, p.pack_units, p.stock_qty], [0, null, null, 74]);
+    assert.deepEqual(sale.items.map((i) => [i.tier, i.tier_qty, i.qty, i.line_total, i.discount]), [['retail', null, 4, 400, 0], ['half', 2, 12, 1000, 0], ['whole', 1, 24, 2000, 0]]);
+    assert.equal(sale.discount, 0, 'an offer is not a discount');
+    assert.equal((await owner.get('/products?business=store')).find((x) => x.id === cola).stock_qty, 100 - 4 - 12 - 24);
+    // Offer or carton without its quantity is refused; at least one price.
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'Bad offer', kind: 'item', multiPrice: true, pieces: true, salePrice: 100, offerPrice: 500 })).status, 400);
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'No price', kind: 'item', multiPrice: true, pieces: true })).status, 400);
+    // Only retail and carton: no offer sales. Untick: one price again.
+    await owner.patch(`/products/${cola}`, { multiPrice: true, pieces: true, salePrice: 100, offerPrice: 0, packName: 'carton', packQty: 24, packPrice: 2000 });
+    assert.equal((await owner.call('POST', '/sales', { business: 'store', items: [{ product: cola, tier: 'half', count: 1 }], payments: [{ method: 'cash', amount: 500 }] })).status, 400, 'no offer');
+    await owner.patch(`/products/${cola}`, { multiPrice: false, salePrice: 100 });
+    p = (await owner.get('/products?business=store')).find((x) => x.id === cola);
+    assert.deepEqual([p.multi_price, p.half_price, p.offer_units, p.pack_price, p.pack_units, p.stock_qty], [0, null, null, null, null, 60]);
   });
 
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {

@@ -243,14 +243,17 @@ export const parseQuick = (text: string) => {
 };
 /** The half-sack / whole-sack price, or null when the product is not sold that way (same rule as the server). */
 const tierPrice = (p: any, t: 'half' | 'whole'): number | null => {
-  if (!(Number(p.pack_units) > 0) || p.wholesale) return null;
-  if (t === 'half') return p.multi_price && p.half_price > 0 ? p.half_price : null;
+  if (p.wholesale) return null;
+  // half = half a sack, or for goods sold as one item the offer (e.g. 6 for $5).
+  if (t === 'half') return p.multi_price && p.half_price > 0 && (p.offer_units > 0 || p.pack_units > 0) ? p.half_price : null;
+  if (!(Number(p.pack_units) > 0)) return null;
   if (p.pack_price > 0) return p.pack_price;
   return p.multi_price ? null : Math.round(p.pack_units * p.sale_price);
 };
 const hasRetail = (p: any) => !(p.multi_price && !(p.sale_price > 0));
-const tierUnits = (p: any, t: 'half' | 'whole', n: number) => Math.round(n * p.pack_units * (t === 'half' ? 0.5 : 1) * 1000) / 1000;
-const tierName = (p: any, t: Tier) => (t === 'half' ? `half ${p.pack_name ?? 'pack'}` : t === 'whole' ? (isWeighted(p) ? p.pack_name ?? 'pack' : `${p.unit} (wholesale)`) : p.unit);
+const tierUnits = (p: any, t: 'half' | 'whole', n: number) => Math.round(n * (t === 'half' ? (p.offer_units > 0 ? p.offer_units : p.pack_units / 2) : p.pack_units) * 1000) / 1000;
+const tierName = (p: any, t: Tier) => (t === 'half' ? (p.offer_units > 0 ? `offer (${num(p.offer_units)} ${p.unit})` : `half ${p.pack_name ?? 'pack'}`)
+  : t === 'whole' ? (isWeighted(p) ? p.pack_name ?? 'pack' : `${p.pack_name} (${num(p.pack_units)} ${p.unit})`) : p.unit);
 /** Line amounts: before the discount, the discount (rounded like the server), after it. */
 const gross = (l: Line) => (l.tier === 'retail' ? Math.round(l.qty * l.product.sale_price) : (l.count ?? 0) * (tierPrice(l.product, l.tier) ?? 0));
 const discOf = (d: Disc, base: number) => (d.kind === 'pct' ? Math.round((base * (Number(d.value) || 0)) / 100) : toCents(d.value || '0'));
@@ -523,15 +526,22 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
                                   </span>
                                 )}
                               </div>
-                            ) : tierPrice(l.product, 'whole') !== null ? (
-                              // Sold as one item: Retail or Wholesale price, then how many.
+                            ) : l.product.multi_price ? (
+                              // Sold as one item: 1 piece · the offer (6 for $5) · the carton — then how many.
                               <div className="ph-quick ph-tiers">
-                                {hasRetail(l.product) && <button type="button" className={l.tier === 'retail' ? 'on' : ''} onClick={() => setTier(idx, 'retail', l.tier === 'retail' ? l.qty : l.count ?? 1)}
-                                  aria-label={`${l.product.name}: retail`}>Retail<small>{money(l.product.sale_price)}</small></button>}
-                                <button type="button" className={l.tier === 'whole' ? 'on' : ''} onClick={() => setTier(idx, 'whole', l.tier === 'whole' ? l.count ?? 1 : Math.max(1, Math.round(l.qty)))}
-                                  aria-label={`${l.product.name}: wholesale`}>Wholesale<small>{money(tierPrice(l.product, 'whole'))}</small></button>
-                                <input className="ph-qty" inputMode="numeric" value={(l.tier === 'retail' ? l.qty : l.count) || ''} aria-label={`${l.product.name} quantity`}
-                                  onChange={(e) => { const n = Number(e.target.value.replace(/[^0-9]/g, '')) || 0; setTier(idx, l.tier, n); }} />
+                                {hasRetail(l.product) && <button type="button" className={l.tier === 'retail' ? 'on' : ''} onClick={() => setTier(idx, 'retail', l.tier === 'retail' ? l.qty : 1)}
+                                  aria-label={`${l.product.name}: one ${l.product.unit}`}>1 {l.product.unit}<small>{money(l.product.sale_price)}</small></button>}
+                                {tierPrice(l.product, 'half') !== null && <button type="button" className={l.tier === 'half' ? 'on' : ''} onClick={() => setTier(idx, 'half', l.tier === 'half' ? l.count ?? 1 : 1)}
+                                  aria-label={`${l.product.name}: offer`}>Offer {num(l.product.offer_units)}<small>{money(tierPrice(l.product, 'half'))}</small></button>}
+                                {tierPrice(l.product, 'whole') !== null && <button type="button" className={l.tier === 'whole' ? 'on' : ''} onClick={() => setTier(idx, 'whole', l.tier === 'whole' ? l.count ?? 1 : 1)}
+                                  aria-label={`${l.product.name}: wholesale`}>1 {l.product.pack_name} ({num(l.product.pack_units)})<small>{money(tierPrice(l.product, 'whole'))}</small></button>}
+                                <span className="ph-count">
+                                  <button type="button" onClick={() => setTier(idx, l.tier, Math.max(1, (l.tier === 'retail' ? l.qty : l.count ?? 1) - 1))} aria-label={`${l.product.name}: one less`}>−</button>
+                                  <input inputMode="numeric" value={(l.tier === 'retail' ? l.qty : l.count) || ''} aria-label={`${l.product.name} quantity`}
+                                    onChange={(e) => setTier(idx, l.tier, Number(e.target.value.replace(/[^0-9]/g, '')) || 0)} />
+                                  <button type="button" onClick={() => setTier(idx, l.tier, (l.tier === 'retail' ? l.qty : l.count ?? 0) + 1)} aria-label={`${l.product.name}: one more`}>+</button>
+                                </span>
+                                {l.tier !== 'retail' && <small className="ph-muted">= {num(l.qty)} {l.product.unit}</small>}
                               </div>
                             ) : (
                               <input className="ph-qty" inputMode="decimal" value={l.qty || ''} aria-label={`${l.product.name} quantity`}
