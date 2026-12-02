@@ -304,3 +304,32 @@ button.ph-stat.on { box-shadow: 0 0 0 2px var(--ph-primary); }
 .ph-count strong { min-width: 30px; text-align: center; }
 span.ph-disc__kind { display: inline-grid; place-items: center; border: 0; background: none; min-width: 14px; height: auto; color: #495057; }
 .ph-count input { width: 40px; height: 100%; border: 0; text-align: center; font: inherit; font-weight: 700; outline: 0; }
+
+/* Paid with: one tap. */
+.ph-paybtns { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.ph-paybtns button { min-height: 48px; border: 2px solid #ced4da; border-radius: 10px; background: #fff; font: inherit; font-size: 16px; font-weight: 700; color: #212529; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.ph-paybtns button.on { border-color: var(--primary, #0B8F08); background: var(--primary, #0B8F08); color: #fff; }
+.ph-paybtns .ph-paybtns__debt.on { border-color: #b45309; background: #b45309; }
+
+/* Tablets (iPads, portrait and landscape) and smaller: the sale lines stack like on a phone, nothing squeezed. */
+@media (max-width: 1199px) {
+  .ph-cart-table thead, .ph-cart-table .ph-cart-unit { display: none; }
+  .ph-cart-table, .ph-cart-table tbody, .ph-cart-table tr, .ph-cart-table td { display: block; width: 100%; }
+  .ph-cart-table tbody tr { position: relative; border-bottom: 1px solid #dee2e6; padding: 8px 0; }
+  .ph-cart-table td { border: 0; padding: 4px 10px; }
+  .ph-cart-table td.ph-cart-remove { position: absolute; top: 6px; right: 4px; width: auto; }
+  .ph-cart-table tr.ph-total-row, .ph-cart-table tr.ph-slsh-row { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 0; }
+  .ph-cart-table tr.ph-total-row th:first-child, .ph-cart-table tr.ph-slsh-row th:first-child { flex: 1 1 auto; white-space: normal; }
+  .ph-cart-table tr.ph-total-row th, .ph-cart-table tr.ph-slsh-row th { display: block; width: auto; padding: 10px; text-align: left !important; }
+}
+
+/* Tablets: filters in two or three roomy columns, the search on its own line. */
+@media (min-width: 768px) and (max-width: 1199px) {
+  .ph-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ph-filters > :first-child { grid-column: 1 / -1; }
+}
+@media (min-width: 1000px) and (max-width: 1199px) { .ph-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* Stacked sale line: product name, then its choices in one wrapping row. */
+@media (max-width: 1199px) {
+  .ph-cart-table td .ph-tiers, .ph-cart-table td .ph-quick { flex-wrap: wrap; }
+}

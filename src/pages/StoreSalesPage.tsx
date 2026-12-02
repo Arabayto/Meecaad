@@ -439,7 +439,7 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
             <div className="ph-card__body">
               <div className="ph-group">
                 <span className="ph-group-text"><Search size={16} /></span>
-                <input ref={quickRef} className="ph-input ph-input--lg" placeholder='Type product, qty (e.g., "rice 2")' autoComplete="off" value={quick} aria-label="Product"
+                <input ref={quickRef} className="ph-input ph-input--lg" placeholder="Type the product name…" autoComplete="off" value={quick} aria-label="Product"
                   onChange={(e) => setQuick(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, matches.length - 1)); }
@@ -463,7 +463,6 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
                 </div>
               )}
               {needle && !matches.length && !products.loading && <div className="ph-hint">No product matches “{term}”.</div>}
-              <div className="ph-hint"><kbd>Enter</kbd> Add to cart<span className="sep">|</span><kbd>↑</kbd><kbd>↓</kbd> Navigate<span className="sep">|</span><kbd>Esc</kbd> Clear</div>
             </div>
           </div>
 
@@ -568,7 +567,6 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
                     </tbody>
                   </table>
                 </div>
-                <div className="ph-hint" style={{ justifyContent: 'center' }}><kbd>Ctrl</kbd>+<kbd>Delete</kbd> to remove last item</div>
                 {notWhole && <div className="ph-alert ph-alert--danger" style={{ marginTop: 10 }}>{notWhole.product.name} is sold wholesale: whole {notWhole.product.unit} only (1, 2, 3 …).</div>}
                 {badDisc && <div className="ph-alert ph-alert--danger" style={{ marginTop: 10 }}>A discount is more than the amount (or over 100%).</div>}
                 {short && <div className="ph-alert ph-alert--danger" style={{ marginTop: 10 }}>Only {num(short.product.stock_qty)} {short.product.unit} of {short.product.name} in stock.</div>}
@@ -578,30 +576,21 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
             </div>
           )}
 
-          <div className="ph-row-2">
-            <div>
-              <label className="ph-label" htmlFor="ph-pay" style={{ color: '#212529' }}>Payment Method</label>
-              <select id="ph-pay" className="ph-select" value={method} disabled={debt} onChange={(e) => setMethod(e.target.value)}>
-                {activeMethods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="ph-label" style={{ color: '#212529' }}>Expected SLSH (Auto-calculated)</label>
-              <div className="ph-group">
-                <span className="ph-group-text">SLSH</span>
-                <input className="ph-input" readOnly value={slsh === null ? '—' : slsh.toLocaleString('en-US')} aria-label="Expected SLSH" />
-                <span className="ph-group-text"><small className="ph-muted">{rate ? `@ ${rate.toLocaleString('en-US')} rate` : 'no rate set'}</small></span>
-              </div>
-              <small className="ph-muted">System automatically calculates from admin's daily rate</small>
+          {/* How the customer paid: one tap (debt asks for the customer above). */}
+          <div>
+            <label className="ph-label" style={{ color: '#212529' }}>Paid with</label>
+            <div className="ph-paybtns" role="radiogroup" aria-label="Paid with">
+              {activeMethods.map((m) => (
+                <button key={m.id} type="button" role="radio" aria-checked={!debt && method === m.id} className={!debt && method === m.id ? 'on' : ''} onClick={() => { setDebt(false); setMethod(m.id); }}>{m.name}</button>
+              ))}
+              <button type="button" role="radio" aria-checked={debt} className={`ph-paybtns__debt ${debt ? 'on' : ''}`} onClick={() => setDebt(true)}><AlertCircle size={16} /> Not paid (debt)</button>
             </div>
           </div>
-          <label className="ph-check"><input type="checkbox" checked={debt} onChange={(e) => setDebt(e.target.checked)} /><AlertCircle /> Customer did not pay (Mark as DEBT)</label>
           {needCustomer && <div className="ph-alert ph-alert--warning">Choose the customer who owes it in <strong>Customer</strong> above (or add a new one).</div>}
         </div>
         <div className="ph-modal__foot">
-          <div className="ph-hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> or <kbd>F9</kbd> to complete sale</div>
           <button type="button" className="ph-btn ph-btn--primary" disabled={busy || !cart.length || badQty || Boolean(short) || needCustomer} onClick={complete}>
-            <Check size={18} /> {busy ? 'Saving…' : `Complete Sale ${cart.length ? money(total) : ''} (Ctrl+Enter)`}
+            <Check size={18} /> {busy ? 'Saving…' : `Complete Sale ${cart.length ? money(total) : ''}`}
           </button>
         </div>
     </div>

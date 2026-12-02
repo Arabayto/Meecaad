@@ -357,3 +357,29 @@
 .fuel-type__figs strong { font-size: 18px; }
 .fuel-type__figs small { font-size: 12px; color: var(--text-muted); }
 .fuel-type__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ── Tablets and iPads ─────────────────────────────────────────────────
+   Portrait iPads (768–900 px): the menu becomes a drawer (☰) so the page gets the full width.
+   Touch screens: buttons and boxes big enough for a finger, 16 px text in boxes (no zoom-in on iPad). */
+@media (max-width: 900px) {
+  .app-shell { grid-template-columns: 1fr; }
+  .mobile-menu-btn { display: inline-flex; }
+  .sidebar-close-btn { display: flex; }
+  .sidebar-backdrop { display: block; }
+  .sidebar { position: fixed; top: 0; left: 0; bottom: 0; width: 280px; z-index: 100; transform: translateX(-100%); transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); box-shadow: var(--shadow-lg); background: #ffffff; }
+  .sidebar.mobile-open { transform: translateX(0); }
+  .main-content { padding: 18px; }
+  .stat-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+}
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .btn-sm { min-height: 40px; padding-left: 14px; padding-right: 14px; }
+  .btn-xs { min-height: 36px; padding: 6px 12px; font-size: 13.5px; }
+  .form-input, .form-select, .form-textarea, .ph-input, .ph-select, .ph-qty { font-size: 16px; }
+  .form-input, .form-select, .ph-input, .ph-select { min-height: 44px; }
+  .sidebar-link { padding-top: 12px; padding-bottom: 12px; }
+  .ph-quick button, .ph-by button { min-height: 40px; min-width: 44px; }
+  .ph-remove { min-width: 40px; min-height: 40px; }
+  .scope-tabs button, .tabs button { min-height: 40px; }
+  table td, table th { padding-top: 12px; padding-bottom: 12px; }
+}
