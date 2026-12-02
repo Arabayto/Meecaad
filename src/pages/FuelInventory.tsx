@@ -18,6 +18,8 @@ const unitMoney = (c: number) => (Math.abs(c - Math.round(c)) > 0.0005 ? `$${(c 
 const sellText = (i: any) => (i.currency === 'USD' ? money(i.price) : `${i.price.toLocaleString('en-US')} SLSH`);
 /** Selling price in US cents (Shilling prices at the rate), or null when it cannot be worked out. */
 const sellUsd = (i: any, rate: number | null) => (i.currency === 'USD' ? i.price : rate ? (i.price / rate) * 100 : null);
+/** A fuel / gas type (diesel, petrol, gas …): category Fuel, or a litre item with a fuel name. */
+export const isFuelType = (i: any) => /^fuel$/i.test(i.category ?? '') || (!i.category && /diesel|petrol|benzin|gas|kerosene|naafto|batrool|gaas|jet/i.test(i.name ?? ''));
 const stockState = (i: any) => (!i.track_stock ? 'Not tracked' : i.stock_qty < 0 ? 'Below zero' : i.stock_qty === 0 ? 'Out' : i.reorder_level > 0 && i.stock_qty <= i.reorder_level ? 'Low' : 'OK');
 
 /** Margin per unit and as % of the selling price. */
@@ -57,7 +59,37 @@ export function FuelInventory() {
         <Stat label="Need attention" value={String(attention)} tone={attention ? 'red' : 'green'} sub={attention ? 'low, out or below zero' : 'stock is fine'} />
         <Stat label="Exchange rate" value={rate ? `${rate.toLocaleString('en-US')} SLSH` : 'Not set'} sub={rate ? 'for $1' : 'the manager sets it in Settings'} />
       </section>
+      {/* Fuel / gas types, each managed on its own: price, stock, receive, count, history. */}
       <div className="panel">
+        <div className="panel__header"><div><p>Gas inventory</p><h2>Fuel types</h2></div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEdit({ category: 'Fuel', unit: 'L' })}><Plus size={14} /> Add fuel type</button></div>
+        <div className="fuel-types">
+          {rows.filter((i) => isFuelType(i)).map((i) => {
+            const st = stockState(i);
+            return (
+              <div key={i.id} className={`fuel-type ${st === 'Out' || st === 'Below zero' ? 'fuel-type--bad' : st === 'Low' ? 'fuel-type--low' : ''}`} style={{ opacity: i.active ? 1 : 0.55 }}>
+                <div className="fuel-type__head"><strong>{i.name}</strong>{st !== 'OK' && st !== 'Not tracked' && <StatusBadge label={st} tone={st === 'Low' ? 'yellow' : 'red'} />}{!i.active && <span className="small muted">hidden</span>}</div>
+                <div className="fuel-type__figs">
+                  <div><span>Price</span><strong>{sellText(i)}</strong><small>per {i.unit}{rate && i.currency === 'USD' ? ` · ≈ ${Math.round((i.price / 100) * rate).toLocaleString('en-US')} SLSH` : ''}</small></div>
+                  <div><span>In stock</span><strong>{i.track_stock ? `${n3(i.stock_qty)} ${i.unit}` : '—'}</strong><small>{i.track_stock ? `worth ${money(i.stock_value)} at cost` : 'not tracked'}</small></div>
+                  <div><span>Sold (30 days)</span><strong>{n3(i.sold_30d)} {i.unit}</strong><small>cost {i.cost_price ? unitMoney(i.cost_price) : 'not set'} / {i.unit}</small></div>
+                </div>
+                <div className="fuel-type__actions">
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setEdit(i)}>Change price</button>
+                  {i.track_stock ? <>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setStock({ item: i, type: 'received' })}>Receive</button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setStock({ item: i, type: 'count' })}>Count</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={async () => setLog({ item: i, rows: await get(`/fuel/items/${i.id}/log`) })} aria-label={`${i.name} stock history`}><History size={14} /></button>
+                  </> : null}
+                </div>
+              </div>
+            );
+          })}
+          {!items.loading && !rows.some((i) => isFuelType(i)) && <p className="muted" style={{ margin: 0 }}>No fuel types yet. Add diesel, petrol, gas … with their price and the litres in stock.</p>}
+        </div>
+      </div>
+      <div className="panel">
+        <div className="panel__header"><div><p>Everything</p><h2>All items</h2></div></div>
         <ErrorBox error={items.error} />
         {filter.bar}
         <div className="table-wrap">
@@ -143,8 +175,10 @@ function ItemModal({ item, rate, existing, onClose, onDone }: { item: any; rate:
       <div className="form-stack">
         <div className="form-row">
           <Field label="Name"><input className="form-input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Diesel, Engine oil 20W-50" autoFocus /></Field>
-          <Field label="Category"><input className="form-input" list="fuel-cats" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} placeholder="Fuel, Oil, Tools …" />
-            <datalist id="fuel-cats">{categories.map((c) => <option key={c} value={c} />)}</datalist></Field>
+          <Field label="Category"><select className="form-select" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
+            <option value="">— No category —</option>
+            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select></Field>
         </div>
         <div className="form-row">
           <Field label="Unit"><input className="form-input" list="fuel-units" value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} />

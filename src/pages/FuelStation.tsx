@@ -16,6 +16,7 @@ import { Tabs } from '../components/Tabs';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { ExpenseCategories } from '../components/ExpenseCategories';
 import { RateSettings } from '../components/RateSettings';
+import { isFuelType } from './FuelInventory';
 import { DateRange, ErrorBox, Field, MoneyInput, PageHeader, PartySelect, ReasonModal, Stat, addDays, fmtClock, fmtDuration, fmtTime, useFilters, useLoad, usePolling, useSubmit } from '../components/ui';
 
 /** "14,280,000 SLSH" for an amount in cents at a rate (SLSH per $1), or null when there is no rate. */
@@ -507,13 +508,26 @@ export function FuelDashboard() {
           </div>
         </div>
         <div className="panel">
-          <div className="panel__header"><div><p>Now</p><h2>Stock</h2></div><button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate(path('/inventory'))}>Inventory →</button></div>
-          <div className="kv">
-            {(stockList.data ?? []).filter((i: any) => i.active && i.track_stock).slice(0, 8).map((i: any) => (
-              <Fragment key={i.id}><span>{i.name}</span><span style={{ color: i.stock_qty <= 0 || (i.reorder_level > 0 && i.stock_qty <= i.reorder_level) ? '#b91c1c' : undefined }}>{num3(i.stock_qty)} {i.unit}</span></Fragment>
-            ))}
+          <div className="panel__header"><div><p>Gas inventory</p><h2>Fuel types</h2></div><button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate(path('/inventory'))}>Manage →</button></div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Type</th><th className="num">Price</th><th className="num">In stock</th></tr></thead>
+              <tbody>
+                {(stockList.data ?? []).filter((i: any) => i.active && isFuelType(i)).map((i: any) => {
+                  const low = i.track_stock && (i.stock_qty <= 0 || (i.reorder_level > 0 && i.stock_qty <= i.reorder_level));
+                  return (
+                    <tr key={i.id}><td><strong>{i.name}</strong></td>
+                      <td className="num">{priceText(i, rate)}<div className="small muted">per {i.unit}</div></td>
+                      <td className="num" style={{ color: low ? '#b91c1c' : undefined }}>{i.track_stock ? `${num3(i.stock_qty)} ${i.unit}` : '—'}{low && <div className="small">{i.stock_qty <= 0 ? 'out' : 'low'}</div>}</td></tr>
+                  );
+                })}
+                {!(stockList.data ?? []).some((i: any) => i.active && isFuelType(i)) && <tr><td colSpan={3} className="muted">No fuel types yet. Add them in Inventory.</td></tr>}
+              </tbody>
+            </table>
           </div>
-          {!(stockList.data ?? []).some((i: any) => i.active && i.track_stock) && <span className="muted">No items with tracked stock yet. Add them in Inventory.</span>}
+          {(stockList.data ?? []).some((i: any) => i.active && i.track_stock && !isFuelType(i)) && (
+            <p className="small muted" style={{ margin: '8px 0 0' }}>Other items: {(stockList.data ?? []).filter((i: any) => i.active && i.track_stock && !isFuelType(i)).length} — see Inventory.</p>
+          )}
         </div>
       </div>
 

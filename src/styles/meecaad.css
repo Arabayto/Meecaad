@@ -344,3 +344,16 @@
 @media (min-width: 720px) { .choice-row { grid-template-columns: 1fr 1fr; } }
 .price-3 { display: grid; gap: 10px; grid-template-columns: 1fr; }
 @media (min-width: 640px) { .price-3 { grid-template-columns: repeat(3, 1fr); } }
+
+/* Gas inventory: one card per fuel type, each managed on its own. */
+.fuel-types { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.fuel-type { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: #fff; }
+.fuel-type--low { border-color: #fde68a; background: #fffbeb; }
+.fuel-type--bad { border-color: #fecaca; background: #fef2f2; }
+.fuel-type__head { display: flex; align-items: center; gap: 8px; font-size: 17px; }
+.fuel-type__figs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.fuel-type__figs div { display: grid; gap: 2px; }
+.fuel-type__figs span { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); }
+.fuel-type__figs strong { font-size: 18px; }
+.fuel-type__figs small { font-size: 12px; color: var(--text-muted); }
+.fuel-type__actions { display: flex; flex-wrap: wrap; gap: 6px; }
