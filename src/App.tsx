@@ -102,7 +102,7 @@ function PortalPage() {
     profit: [['reports'], <ProfitTrackingPage />],
     xisaab: [['reports'], <XisaabPage />],
     shift: [['sell'], <ShiftPage />],
-    users: [['users'], <UsersPage />],
+    users: [['team'], <UsersPage />],
     closings: [['reports'], <ClosingsPage />],
     settings: [['catalog'], <BusinessSettings />],
   } : p === 'fuel' ? {
@@ -111,7 +111,7 @@ function PortalPage() {
     shifts: [['fuel', 'reports'], <FuelShiftsPage />],
     inventory: [['stock'], <FuelInventory />],
     suppliers: [['purchase', 'stock'], <PartiesPage kind="suppliers" />],
-    users: [['users'], <UsersPage />],
+    users: [['team'], <UsersPage />],
     expenses: [['expense'], <ExpensesPage />],
     customers: [['fuel', 'reports'], <PartiesPage kind="customers" />],
     reports: [['reports'], <FuelReports />],
@@ -130,6 +130,7 @@ function PortalPage() {
     closing: [['close'], <Navigate to="/store/xisaab" replace />],   // daily closing removed: Xisaab Xidh
     reports: [['reports'], <StoreReports />],
     settings: [['catalog'], <BusinessSettings />],
+    users: [['team'], <UsersPage />],
     profit: [['reports'], <ProfitTrackingPage />],
     xisaab: [['reports', 'close'], <XisaabPage />],
   } as Record<string, [Perm[], JSX.Element]>;

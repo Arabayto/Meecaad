@@ -358,14 +358,15 @@ try {
     const tr = client();
     await tr.post('/auth/login', { username: 'tworoles', password: 'two-roles-1' });
     const me = await tr.get('/bootstrap');
-    assert.deepEqual(me.user.roles, { restaurant: 'cashier', store: 'manager' });
+    assert.deepEqual(me.user.roles, { restaurant: 'staff', store: 'manager' });   // cashier is saved as Sales (staff)
     assert.equal((await tr.call('GET', '/dashboard?business=store')).status, 200, 'manager sees the store dashboard');
     assert.equal((await tr.call('GET', '/dashboard?business=restaurant')).status, 403, 'cashier does not see the restaurant dashboard');
     assert.deepEqual((await tr.get('/dashboard?business=all')).scope, ['store'], 'combined view only covers businesses with report access');
     await tr.post('/sales', { business: 'restaurant', items: [{ product: tea, qty: 1 }], payments: [{ method: 'cash', amount: 50 }] });
     assert.equal((await tr.call('POST', '/products', { business: 'restaurant', name: 'Juice', kind: 'menu', salePrice: 100 })).status, 403, 'restaurant cashier cannot change the menu');
     assert.equal((await tr.call('GET', '/fuel/setup')).status, 403);
-    assert.equal((await tr.call('GET', '/users')).status, 403);
+    // As Branch Admin of the store they see the store's team only.
+    assert.ok((await tr.get('/users')).every((u) => !u.owner && Object.keys(u.access).every((b) => b === 'store')));
   });
 
   await step('restaurant: one-page till — pay now, or send and pay later (items can change); tables optional; cancel; pictures', async () => {
@@ -1437,6 +1438,35 @@ try {
     // It sells like any menu item.
     const sale = await owner.post('/sales', { business: 'restaurant', items: [{ product: r.ids[1], qty: 1 }], payments: [{ method: 'cash', amount: 400 }] });
     assert.ok(sale.id);
+  });
+
+  await step('roles: Super Admin (owner), a Branch Admin per business who manages its Sales team only, and one Sales role', async () => {
+    await owner.post('/users', { fullName: 'Store admin', username: 'storeadmin', password: 'store-adm-12', access: { store: 'manager' } });
+    const ba = client(); await ba.post('/auth/login', { username: 'storeadmin', password: 'store-adm-12' });
+    // Sees only the store's people (no owners, nobody from other businesses).
+    const seen = await ba.get('/users');
+    assert.ok(seen.every((u) => !u.owner && Object.keys(u.access).every((b) => b === 'store')), 'only store people');
+    assert.ok(seen.some((u) => u.username === 'storecash'), 'the store sales person is there');
+    // Adds a Sales person to the store; not an admin, not another business, not an owner.
+    const id = (await ba.post('/users', { fullName: 'New seller', username: 'newseller', password: 'seller-pass-9', access: { store: 'staff' } })).id;
+    assert.equal((await ba.call('POST', '/users', { fullName: 'X', username: 'xadmin', password: 'x-pass-1234', access: { store: 'manager' } })).status, 403);
+    assert.equal((await ba.call('POST', '/users', { fullName: 'X', username: 'xfuel', password: 'x-pass-1234', access: { fuel: 'staff' } })).status, 403);
+    assert.equal((await ba.call('POST', '/users', { fullName: 'X', username: 'xowner', password: 'x-pass-1234', owner: true })).status, 403);
+    // Edits and signs out only Sales people of the store.
+    await ba.patch(`/users/${id}`, { fullName: 'New seller 2', password: 'seller-pass-10' });
+    const ownerId = (await owner.get('/users')).find((u) => u.owner).id;
+    assert.equal((await ba.call('PATCH', `/users/${ownerId}`, { fullName: 'Hacked' })).status, 403, 'cannot touch the owner');
+    const restCashier = (await owner.get('/users')).find((u) => u.username === 'cashier1').id;
+    assert.equal((await ba.call('PATCH', `/users/${restCashier}`, { fullName: 'X' })).status, 403, 'cannot touch another business');
+    assert.equal((await ba.call('POST', '/admin/clean-start', { password: 'store-adm-12', confirm: 'DELETE' })).status, 403, 'owner-only actions stay owner-only');
+    assert.equal((await ba.call('POST', '/payment-methods', { name: 'X' })).status, 403);
+    // Old cashier accounts are Sales now; a restaurant Sales person cannot manage users.
+    const users = await owner.get('/users');
+    assert.ok(users.every((u) => Object.values(u.access).every((r) => r !== 'cashier')), 'cashier became Sales');
+    const rc = client(); await rc.post('/auth/login', { username: 'cashier1', password: 'till-pass-7' });
+    assert.equal((await rc.call('GET', '/users')).status, 403);
+    const ns = client(); await ns.post('/auth/login', { username: 'newseller', password: 'seller-pass-10' });
+    assert.ok((await ns.get('/bootstrap')).user.roles.store === 'staff');
   });
 
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {

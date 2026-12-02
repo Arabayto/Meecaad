@@ -176,37 +176,62 @@ function access(owner: boolean, v: unknown): [string, BizRole][] {
     .filter(([b, r]) => BUSINESSES.includes(b) && r);
   for (const [, r] of entries) if (!BIZ_ROLES.includes(r as BizRole)) throw bad('Choose a valid role');
   if (!entries.length) throw bad('Choose at least one business and the role in it');
-  return entries as [string, BizRole][];
+  // Cashier is the old name of Sales.
+  return entries.map(([b, r]) => [b, r === 'cashier' ? 'staff' : r]) as [string, BizRole][];
 }
 
 /** users.role keeps a summary for history; permissions come from the per-business roles. */
 function summaryRole(owner: boolean, a: [string, BizRole][]): Role {
   if (owner) return 'owner';
   if (a.some(([, r]) => r === 'manager')) return 'manager';
-  if (a.some(([, r]) => r === 'cashier')) return 'cashier';
   return `${a[0][0]}_staff` as Role;
 }
 
+/**
+ * Who this person may manage: the Super Admin (owner) everyone (null); a Branch Admin only the
+ * Sales team of the businesses they run.
+ */
+function teamScope(ctx: Ctx): string[] | null {
+  if (ctx.user.owner) return null;
+  const scope = Object.entries(ctx.user.roles).filter(([, r]) => r === 'manager').map(([b]) => b);
+  if (!scope.length) throw new HttpError(403, 'You do not have permission for this action');
+  return scope;
+}
+/** A Branch Admin may only touch Sales people working in a business they run (never owners or admins). */
+async function assertInTeam(ctx: Ctx, scope: string[], userId: string) {
+  const u = await first<any>(ctx.db, 'SELECT role FROM users WHERE id = ?', userId);
+  if (!u) throw new HttpError(404, 'User not found');
+  const links = await all<any>(ctx.db, 'SELECT business_id, role FROM user_businesses WHERE user_id = ?', userId);
+  const mine = links.filter((l) => scope.includes(l.business_id));
+  if (u.role === 'owner' || !mine.length || links.some((l) => l.role === 'manager')) throw new HttpError(403, 'Only the Super Admin manages owners and Branch Admins');
+  return links;
+}
+
 export async function listUsers(ctx: Ctx) {
+  const scope = teamScope(ctx);
   const [users, links, sessions] = await Promise.all([
     all<any>(ctx.db, `SELECT id, username, full_name, phone, role, active, created_at, last_login_at, password_changed_at,
                         CASE WHEN locked_until > ? THEN locked_until END AS locked_until FROM users ORDER BY active DESC, full_name`, nowIso()),
     all<any>(ctx.db, 'SELECT user_id, business_id, role FROM user_businesses'),
     all<any>(ctx.db, 'SELECT user_id, COUNT(*) AS n, MAX(last_seen_at) AS seen FROM sessions WHERE expires_at > ? GROUP BY user_id', nowIso()),
   ]);
-  return users.map((u) => ({
+  const visible = scope ? users.filter((u) => u.role !== 'owner' && links.some((l) => l.user_id === u.id && scope.includes(l.business_id))) : users;
+  return visible.map((u) => ({
     ...u,
     owner: u.role === 'owner',
     sessions: sessions.find((x) => x.user_id === u.id)?.n ?? 0,
     last_seen_at: sessions.find((x) => x.user_id === u.id)?.seen ?? null,
-    access: u.role === 'owner' ? {} : Object.fromEntries(links.filter((l) => l.user_id === u.id).map((l) => [l.business_id, l.role])),
+    access: u.role === 'owner' ? {} : Object.fromEntries(links.filter((l) => l.user_id === u.id && (!scope || scope.includes(l.business_id))).map((l) => [l.business_id, l.role === 'cashier' ? 'staff' : l.role])),
   }));
 }
 
 export async function createUser(ctx: Ctx) {
   const b = ctx.body;
+  const scope = teamScope(ctx);
   const owner = bool(b.owner);
+  if (scope && owner) throw new HttpError(403, 'Only the Super Admin adds owners');
   const a = access(owner, b.access);
+  if (scope && a.some(([biz, r]) => !scope.includes(biz) || r !== 'staff')) throw new HttpError(403, 'A Branch Admin adds Sales people to their own business only');
   const id = newId();
   const username = str(b.username, 'Username', { required: true, max: 60 })!;
   if (!/^[a-zA-Z0-9._-]{3,60}$/.test(username)) throw bad('Username: at least 3 letters or numbers (no spaces)');
@@ -225,10 +250,22 @@ export async function updateUser(ctx: Ctx) {
   const existing = await first<any>(ctx.db, 'SELECT * FROM users WHERE id = ?', id);
   if (!existing) throw new HttpError(404, 'User not found');
   const b = ctx.body;
+  const scope = teamScope(ctx);
+  if (scope) {
+    await assertInTeam(ctx, scope, id);
+    if (b.owner !== undefined && bool(b.owner)) throw new HttpError(403, 'Only the Super Admin makes owners');
+  }
   const owner = b.owner === undefined ? existing.role === 'owner' : bool(b.owner);
   const before = await all<any>(ctx.db, 'SELECT business_id, role FROM user_businesses WHERE user_id = ?', id);
-  const a = access(owner, b.access ?? Object.fromEntries(before.map((l) => [l.business_id, l.role])));
+  let wanted = b.access ?? Object.fromEntries(before.map((l) => [l.business_id, l.role]));
+  if (scope && b.access) {
+    // A Branch Admin changes only their own businesses' part; the person's other businesses stay.
+    for (const [biz, r] of Object.entries(b.access as Record<string, string>)) if (r && (!scope.includes(biz) || !['staff', 'cashier'].includes(r))) throw new HttpError(403, 'A Branch Admin gives the Sales role in their own business only');
+    wanted = { ...Object.fromEntries(before.filter((l) => !scope.includes(l.business_id)).map((l) => [l.business_id, l.role])), ...Object.fromEntries(Object.entries(b.access).filter(([biz]) => scope.includes(biz))) };
+  }
+  const a = access(owner, wanted);
   const active = b.active === undefined ? existing.active : bool(b.active) ? 1 : 0;
+  if (scope && !active && before.some((l) => !scope.includes(l.business_id))) throw bad('This person also works in another business: remove them from yours instead of disabling the account');
   if (id === ctx.user.id && (!owner || !active)) throw bad('You cannot remove your own owner access');
   if (existing.role === 'owner' && (!owner || !active)) {
     const owners = await first<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1 AND id <> ?`, id);
@@ -273,6 +310,8 @@ async function sessionId(req: Request) {
 export async function signOutUser(ctx: Ctx) {
   const u = await first<any>(ctx.db, 'SELECT id FROM users WHERE id = ?', ctx.params.id);
   if (!u) throw new HttpError(404, 'User not found');
+  const scope = teamScope(ctx);
+  if (scope) await assertInTeam(ctx, scope, u.id);
   const current = await sessionId(ctx.req);
   const tx = new Tx(ctx.db, ctx.user);
   tx.run('DELETE FROM sessions WHERE user_id = ? AND id <> ?', u.id, current ?? '');
@@ -282,6 +321,8 @@ export async function signOutUser(ctx: Ctx) {
 
 /** Owner: recent sign-ins and failed attempts. */
 export async function signInLog(ctx: Ctx) {
+  const scope = teamScope(ctx);
   return all(ctx.db, `SELECT a.id, a.ip, a.username, a.ok, a.created_at, u.full_name FROM login_attempts a LEFT JOIN users u ON u.username = a.username
-                      ORDER BY a.created_at DESC LIMIT 200`);
+                      ${scope ? `WHERE u.role <> 'owner' AND u.id IN (SELECT user_id FROM user_businesses WHERE business_id IN (${scope.map(() => '?').join(',')}))` : ''}
+                      ORDER BY a.created_at DESC LIMIT 200`, ...(scope ?? []));
 }

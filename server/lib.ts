@@ -5,7 +5,7 @@ export interface Env { DB: D1Database }
 
 export type Role = 'owner' | 'manager' | 'cashier' | 'restaurant_staff' | 'fuel_staff' | 'store_staff';   // users.role (owner flag + history)
 export type BizRole = 'manager' | 'cashier' | 'staff';                                                        // role inside one business
-export type Perm = 'sell' | 'stock' | 'fuel' | 'purchase' | 'expense' | 'close' | 'void' | 'catalog' | 'reports' | 'users';
+export type Perm = 'sell' | 'stock' | 'fuel' | 'purchase' | 'expense' | 'close' | 'void' | 'catalog' | 'reports' | 'users' | 'team';
 
 export interface User {
   id: string;
@@ -43,20 +43,22 @@ export const BUSINESSES = ['restaurant', 'fuel', 'store'];
  * (no separate daily closing and no money page there: the owner moves its money from the owner admin).
  */
 export const BUSINESS_FEATURES: Record<string, Perm[]> = {
-  restaurant: ['sell', 'expense', 'void', 'catalog', 'reports', 'users'],
-  store: ['sell', 'stock', 'purchase', 'expense', 'close', 'void', 'catalog', 'reports', 'users'],
-  fuel: ['fuel', 'stock', 'purchase', 'expense', 'void', 'catalog', 'reports', 'users'],
+  restaurant: ['sell', 'expense', 'void', 'catalog', 'reports', 'users', 'team'],
+  store: ['sell', 'stock', 'purchase', 'expense', 'close', 'void', 'catalog', 'reports', 'users', 'team'],
+  fuel: ['fuel', 'stock', 'purchase', 'expense', 'void', 'catalog', 'reports', 'users', 'team'],
 };
 
 /** What each role may do, per business. */
 export const BIZ_ROLE_PERMS: Record<BizRole, Record<string, Perm[]>> = {
+  // Branch Admin: runs this business and its sales team (not other admins, owners or businesses).
   manager: {
-    restaurant: ['sell', 'expense', 'void', 'catalog', 'reports'],
-    store: ['sell', 'stock', 'purchase', 'expense', 'close', 'void', 'catalog', 'reports'],
-    fuel: ['fuel', 'stock', 'purchase', 'expense', 'void', 'catalog', 'reports'],
+    restaurant: ['sell', 'expense', 'void', 'catalog', 'reports', 'team'],
+    store: ['sell', 'stock', 'purchase', 'expense', 'close', 'void', 'catalog', 'reports', 'team'],
+    fuel: ['fuel', 'stock', 'purchase', 'expense', 'void', 'catalog', 'reports', 'team'],
   },
-  cashier: { restaurant: ['sell', 'expense'], store: ['sell', 'close'], fuel: ['fuel', 'stock', 'expense'] },   // restaurant cashiers pay small expenses from the drawer
-  staff: { restaurant: ['sell'], store: ['sell', 'stock'], fuel: ['fuel', 'stock', 'expense'] },
+  // Sales: sells, records small expenses, keeps the shelf / fuel stock, checks the day's money (Xisaab Xidh in the store).
+  staff: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'stock', 'expense'] },
+  cashier: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'stock', 'expense'] },   // old name of Sales
 };
 
 export function permsIn(user: User, business: string): Perm[] {

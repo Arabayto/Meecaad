@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { clearPageCache, get, post, setUnauthorizedHandler } from '../api';
 
-export type Perm = 'sell' | 'stock' | 'fuel' | 'purchase' | 'expense' | 'close' | 'void' | 'catalog' | 'reports' | 'users';
+export type Perm = 'sell' | 'stock' | 'fuel' | 'purchase' | 'expense' | 'close' | 'void' | 'catalog' | 'reports' | 'users' | 'team';
 export type BizRole = 'manager' | 'cashier' | 'staff';
 export type PortalId = 'restaurant' | 'store' | 'fuel' | 'admin';
 export interface User { id: string; username: string; full_name: string; role: string; owner: boolean; businesses: string[]; roles: Record<string, BizRole | 'owner'> }
@@ -10,20 +10,22 @@ export interface Method { id: string; name: string; active: number }
 
 // Mirrors server/lib.ts BUSINESS_FEATURES and BIZ_ROLE_PERMS (the server enforces; this only hides what cannot be used).
 export const BUSINESS_FEATURES: Record<string, Perm[]> = {
-  restaurant: ['sell', 'expense', 'void', 'catalog', 'reports', 'users'],
-  store: ['sell', 'stock', 'purchase', 'expense', 'close', 'void', 'catalog', 'reports', 'users'],
-  fuel: ['fuel', 'stock', 'purchase', 'expense', 'void', 'catalog', 'reports', 'users'],
+  restaurant: ['sell', 'expense', 'void', 'catalog', 'reports', 'users', 'team'],
+  store: ['sell', 'stock', 'purchase', 'expense', 'close', 'void', 'catalog', 'reports', 'users', 'team'],
+  fuel: ['fuel', 'stock', 'purchase', 'expense', 'void', 'catalog', 'reports', 'users', 'team'],
 };
 export const BIZ_ROLE_PERMS: Record<BizRole, Record<string, Perm[]>> = {
+  // Branch Admin: runs this business and its sales team (not other admins, owners or businesses).
   manager: {
-    restaurant: ['sell', 'expense', 'void', 'catalog', 'reports'],
-    store: ['sell', 'stock', 'purchase', 'expense', 'close', 'void', 'catalog', 'reports'],
-    fuel: ['fuel', 'stock', 'purchase', 'expense', 'void', 'catalog', 'reports'],
+    restaurant: ['sell', 'expense', 'void', 'catalog', 'reports', 'team'],
+    store: ['sell', 'stock', 'purchase', 'expense', 'close', 'void', 'catalog', 'reports', 'team'],
+    fuel: ['fuel', 'stock', 'purchase', 'expense', 'void', 'catalog', 'reports', 'team'],
   },
-  cashier: { restaurant: ['sell', 'expense'], store: ['sell', 'close'], fuel: ['fuel', 'stock', 'expense'] },
-  staff: { restaurant: ['sell'], store: ['sell', 'stock'], fuel: ['fuel', 'stock', 'expense'] },
+  // Sales: sells, records small expenses, keeps the shelf / fuel stock, checks the day's money (Xisaab Xidh in the store).
+  staff: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'stock', 'expense'] },
+  cashier: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'stock', 'expense'] },   // old name of Sales
 };
-export const ROLE_LABELS: Record<string, string> = { owner: 'Owner', manager: 'Manager', cashier: 'Cashier', staff: 'Staff' };
+export const ROLE_LABELS: Record<string, string> = { owner: 'Super Admin', manager: 'Branch Admin', cashier: 'Sales', staff: 'Sales' };
 export const PORTALS: Record<PortalId, { name: string; short: string }> = {
   restaurant: { name: 'Meecaad Restaurant & Cafe', short: 'Restaurant & Cafe' },
   store: { name: 'Meecaad Store', short: 'Store' },

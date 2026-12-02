@@ -23,13 +23,13 @@ type Handler = (ctx: Ctx) => Promise<unknown>;
 const routes: [string, string, Handler, Perm | ''][] = [
   ['GET', '/bootstrap', bootstrap, ''],
   ['POST', '/auth/password', auth.changeOwnPassword, ''],
-  ['GET', '/users', auth.listUsers, 'users'],
+  ['GET', '/users', auth.listUsers, 'team'],
   ['GET', '/admin/clean-start', cleanStart.status, 'users'],
   ['POST', '/admin/clean-start', cleanStart.run, 'users'],
-  ['POST', '/users', auth.createUser, 'users'],
-  ['PATCH', '/users/:id', auth.updateUser, 'users'],
-  ['POST', '/users/:id/signout', auth.signOutUser, 'users'],
-  ['GET', '/signins', auth.signInLog, 'users'],
+  ['POST', '/users', auth.createUser, 'team'],
+  ['PATCH', '/users/:id', auth.updateUser, 'team'],
+  ['POST', '/users/:id/signout', auth.signOutUser, 'team'],
+  ['GET', '/signins', auth.signInLog, 'team'],
 
   ['GET', '/payment-methods', cat.listMethods, ''],
   ['POST', '/payment-methods', cat.createMethod, 'users'],

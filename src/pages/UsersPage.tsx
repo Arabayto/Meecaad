@@ -10,15 +10,15 @@ import { StatusBadge } from '../components/StatusBadge';
 import { BizTag, ErrorBox, Field, PageHeader, fmtTime, useFilters, useLoad, useSubmit } from '../components/ui';
 
 const ROLE_HELP: Record<string, string> = {
-  manager: 'Runs this business: sales, expenses, cancellations, menu/products and reports',
-  cashier: 'Takes payments and records expenses; works shifts (fuel station: also keeps the inventory)',
-  staff: 'Takes orders and payments (store: also stock usage; fuel station: pump readings)',
+  manager: 'Branch Admin: runs this business — sales, expenses, cancellations, products/menu, reports — and its sales team',
+  staff: 'Sales: sells and takes payments, records small expenses, keeps the stock (fuel station: pump sales and shifts)',
+  cashier: 'Sales: sells and takes payments, records small expenses, keeps the stock (fuel station: pump sales and shifts)',
 };
 const PERM_LABEL: Record<Perm, string> = {
   sell: 'Take orders & payments', fuel: 'Fuel sales & shifts', stock: 'Inventory & stock', purchase: 'Purchases', expense: 'Record expenses', close: 'Daily closing',
-  void: 'Cancel / return / reopen', catalog: 'Menu, products & prices', reports: 'Dashboard, reports & closings', users: 'Users & roles',
+  void: 'Cancel / return / reopen', catalog: 'Menu, products & prices', reports: 'Dashboard, reports & closings', users: 'Users & roles (all)', team: 'Add & manage the sales team',
 };
-const BIZ_ROLES: BizRole[] = ['manager', 'cashier', 'staff'];
+const BIZ_ROLES: BizRole[] = ['manager', 'staff'];
 const PASSWORD_HINT = 'At least 8 characters, letters and numbers, not the username';
 
 const since = (ts: string | null) => (ts ? fmtTime(ts) + ' · ' + ts.slice(0, 10) : 'Never');
@@ -54,7 +54,7 @@ export function UsersPage() {
         subtitle={business ? `People who work in the ${businessName(business)} — one account per person, used in every business they work in` : 'One account per person, with a role in each business they work in'}
         actions={<>
           <button type="button" className="btn btn-secondary" onClick={() => setPw(true)}><KeyRound size={16} /> My password</button>
-          <button type="button" className="btn btn-primary" onClick={() => setEdit({ access: business ? { [business]: 'cashier' } : {} })}><Plus size={16} /> Add employee</button>
+          <button type="button" className="btn btn-primary" onClick={() => setEdit({ access: business ? { [business]: 'staff' } : {} })}><Plus size={16} /> Add employee</button>
         </>} />
       <div className="scope-tabs">
         <button type="button" className={tab === 'people' ? 'active' : ''} onClick={() => setTab('people')}>People</button>
@@ -74,7 +74,7 @@ export function UsersPage() {
                   <tr key={u.id} style={{ opacity: u.active ? 1 : 0.55 }}>
                     <td><strong>{u.full_name}</strong>{u.phone && <div className="small muted">{u.phone}</div>}</td>
                     <td>{u.username}</td>
-                    <td>{u.owner ? <StatusBadge label="Owner — all businesses" tone="green" /> : (
+                    <td>{u.owner ? <StatusBadge label="Super Admin — all businesses" tone="green" /> : (
                       <div className="row">{Object.entries(u.access).map(([b, r]) => <span key={b} className="row small"><BizTag id={b} /> {ROLE_LABELS[r as string]}</span>)}</div>
                     )}</td>
                     <td className="small">{since(u.last_login_at)}{u.sessions > 0 && <div className="muted">signed in on {u.sessions} {u.sessions === 1 ? 'device' : 'devices'}</div>}</td>
@@ -113,7 +113,7 @@ export function UsersPage() {
 
 /** What each role may do in each business (the server enforces the same table). */
 function RolesTab() {
-  const { business, businesses } = useAuth();
+  const { user, business, businesses } = useAuth();
   const list = businesses.filter((b) => !business || b.id === business);
   return (
     <div className="form-stack">
@@ -124,13 +124,13 @@ function RolesTab() {
             <div className="panel__header"><div><p>Roles in</p><h2>{PORTALS[b.id as PortalId].short}</h2></div></div>
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Can…</th><th className="center">Owner</th>{BIZ_ROLES.map((r) => <th key={r} className="center">{ROLE_LABELS[r]}</th>)}</tr></thead>
+                <thead><tr><th>Can…</th><th className="center">Super Admin</th>{BIZ_ROLES.map((r) => <th key={r} className="center">{ROLE_LABELS[r]}</th>)}</tr></thead>
                 <tbody>
                   {perms.map((p) => (
                     <tr key={p}><td>{PERM_LABEL[p]}</td><td className="center">✓</td>
                       {BIZ_ROLES.map((r) => <td key={r} className="center">{BIZ_ROLE_PERMS[r][b.id]?.includes(p) ? '✓' : <span className="muted">—</span>}</td>)}</tr>
                   ))}
-                  <tr><td>Users & roles, owner admin</td><td className="center">✓</td>{BIZ_ROLES.map((r) => <td key={r} className="center"><span className="muted">—</span></td>)}</tr>
+                  <tr><td>All users, owners, settings, owner admin</td><td className="center">✓</td>{BIZ_ROLES.map((r) => <td key={r} className="center"><span className="muted">—</span></td>)}</tr>
                 </tbody>
               </table>
             </div>
@@ -170,7 +170,7 @@ function SignInsTab() {
 }
 
 function UserModal({ u, onClose, onDone }: { u: any; onClose: () => void; onDone: () => void }) {
-  const { businesses, business } = useAuth();
+  const { user, businesses, business } = useAuth();
   const isNew = !u.id;
   // Inside a business portal only that business is shown (the person's other businesses are kept as they are).
   const shown = businesses.filter((b) => !business || b.id === business);
@@ -199,7 +199,7 @@ function UserModal({ u, onClose, onDone }: { u: any; onClose: () => void; onDone
           <Field label="Username (for signing in)" hint={isNew ? 'Letters and numbers, no spaces' : undefined}><input className="form-input" value={f.username} disabled={!isNew} onChange={(e) => setF({ ...f, username: e.target.value.replace(/\s/g, '') })} autoCapitalize="none" /></Field>
           <Field label={isNew ? 'Password' : 'New password (leave empty to keep)'} hint={PASSWORD_HINT}><input className="form-input" type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" /></Field>
         </div>
-        {!business && <label className="row"><input type="checkbox" checked={f.owner} onChange={(e) => setF({ ...f, owner: e.target.checked })} /> Owner (full access to every business and the owner admin)</label>}
+        {!business && user?.owner && <label className="row"><input type="checkbox" checked={f.owner} onChange={(e) => setF({ ...f, owner: e.target.checked })} /> Super Admin (owner: every business, the owner admin, users and settings)</label>}
         {!f.owner && (
           <Field label={business ? 'Role' : 'Role in each business'} hint={business ? undefined : 'Leave a business on “No access” if this person does not work there.'}>
             <div className="role-rows">
@@ -208,9 +208,8 @@ function UserModal({ u, onClose, onDone }: { u: any; onClose: () => void; onDone
                   <strong>{PORTALS[b.id as PortalId].short}</strong>
                   <select className="form-select" value={f.access[b.id] ?? ''} onChange={(e) => setF({ ...f, access: { ...f.access, [b.id]: e.target.value as BizRole | '' } })}>
                     <option value="">No access</option>
-                    <option value="manager">Manager</option>
-                    <option value="cashier">Cashier</option>
-                    <option value="staff">Staff</option>
+                    {user?.owner && <option value="manager">Branch Admin</option>}
+                    <option value="staff">Sales</option>
                   </select>
                   <span className="small muted">{f.access[b.id] ? ROLE_HELP[f.access[b.id] as string] : ''}</span>
                 </div>

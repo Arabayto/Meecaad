@@ -24,7 +24,7 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     { label: 'Xisaab Xidh', path: '/xisaab', icon: Calculator, perms: ['reports'] },
     { label: 'Profit Tracking', path: '/profit', icon: TrendingUp, perms: ['reports'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['reports'] },
-    { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['users'] },   // owner only
+    { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['team'] },   // Super Admin; Branch Admin: its sales team
     { label: 'Settings', path: '/settings', icon: Settings, perms: ['catalog'] },   // exchange rate
   ],
   store: [
@@ -38,6 +38,7 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     { label: 'Xisaab Xidh', path: '/xisaab', icon: Calculator, perms: ['reports', 'close'] },
     { label: 'Profit Tracking', path: '/profit', icon: TrendingUp, perms: ['reports'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['reports'] },
+    { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['team'] },   // Super Admin; Branch Admin: its sales team
     { label: 'Settings', path: '/settings', icon: Settings, perms: ['catalog'] },   // exchange rate
   ],
   // The fuel station: open a shift, record sales, xisaab xidh; shifts, debts, reports, rate.
@@ -52,7 +53,7 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     { label: 'Xisaab Xidh', path: '/xisaab', icon: Calculator, perms: ['reports'] },
     { label: 'Profit Tracking', path: '/profit', icon: TrendingUp, perms: ['reports'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['reports'] },
-    { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['users'] },   // owner only
+    { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['team'] },   // Super Admin; Branch Admin: its sales team
     { label: 'Settings', path: '/settings', icon: Settings, perms: ['catalog'] },
   ],
   admin: [
