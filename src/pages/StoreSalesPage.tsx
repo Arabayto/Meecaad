@@ -352,7 +352,8 @@ function SaleForm({ onSaved, onPrint, rate, last }: {
     const e = entry(p);
     setCart((c) => {
       const i = c.findIndex((l) => l.product.id === p.id && l.tier === e.tier);
-      if (i === -1) return [...c, { product: p, qty: e.units, tier: e.tier, count: e.count, disc: NO_DISC }];
+      // The product just picked goes to the top of the list (the newest first).
+      if (i === -1) return [{ product: p, qty: e.units, tier: e.tier, count: e.count, disc: NO_DISC }, ...c];
       return c.map((l, j) => (j === i ? { ...l, qty: Math.round((l.qty + e.units) * 1000) / 1000, count: e.count ? (l.count ?? 0) + e.count : undefined } : l));
     });
     setQuick(''); quickRef.current?.focus();

@@ -5,19 +5,21 @@ import { get, patch, post } from '../api';
 import { ErrorBox, useLoad, useSubmit } from './ui';
 
 /** Expense categories registered in advance; expenses are chosen from this list. */
-export function ExpenseCategories({ business, embedded = false }: { business: string; embedded?: boolean }) {
-  const list = useLoad(() => get('/expense-categories', { business }), [business]);
+export function ExpenseCategories({ business, embedded = false, endpoint = '/expense-categories', kicker = 'Expenses', title = 'Expense categories',
+  hint = 'Everyone recording an expense chooses one of these. Hidden categories are no longer offered; past expenses keep their category.', placeholder = 'New category, e.g. Security guard' }:
+  { business: string; embedded?: boolean; endpoint?: string; kicker?: string; title?: string; hint?: string; placeholder?: string }) {
+  const list = useLoad(() => get(endpoint, { business }), [business, endpoint]);
   const [name, setName] = useState('');
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const { run, busy } = useSubmit();
-  const add = async () => { if (await run((key) => post('/expense-categories', { business, name }, key), 'Category added')) { setName(''); list.reload(); } };
-  const change = async (id: string, body: object, msg: string) => { if (await run(() => patch(`/expense-categories/${id}`, body), msg)) { setRenaming(null); list.reload(); } };
+  const add = async () => { if (await run((key) => post(endpoint, { business, name }, key), 'Category added')) { setName(''); list.reload(); } };
+  const change = async (id: string, body: object, msg: string) => { if (await run(() => patch(`${endpoint}/${id}`, body), msg)) { setRenaming(null); list.reload(); } };
   return (
     <div className={embedded ? 'form-stack' : 'panel form-stack'}>
-      {!embedded && <div className="panel__header"><div><p>Expenses</p><h2>Expense categories</h2></div></div>}
-      <p className="small muted" style={{ margin: 0 }}>Everyone recording an expense chooses one of these. Hidden categories are no longer offered; past expenses keep their category.</p>
+      {!embedded && <div className="panel__header"><div><p>{kicker}</p><h2>{title}</h2></div></div>}
+      <p className="small muted" style={{ margin: 0 }}>{hint}</p>
       <div className="row" style={{ gap: 8 }}>
-        <input className="form-input" style={{ flex: '1 1 220px', maxWidth: 360 }} value={name} placeholder="New category, e.g. Security guard" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) add(); }} />
+        <input className="form-input" style={{ flex: '1 1 220px', maxWidth: 360 }} value={name} placeholder={placeholder} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) add(); }} />
         <button type="button" className="btn btn-primary" disabled={busy || !name.trim()} onClick={add}>Add category</button>
       </div>
       <ErrorBox error={list.error} />
@@ -28,7 +30,7 @@ export function ExpenseCategories({ business, embedded = false }: { business: st
               <tr key={c.id} style={{ opacity: c.active ? 1 : 0.55 }}>
                 <td>{renaming && renaming.id === c.id
                   ? <input className="form-input" value={renaming.name} autoFocus onChange={(e) => setRenaming({ id: c.id, name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && renaming.name.trim()) change(c.id, { name: renaming.name }, 'Renamed'); }} />
-                  : <strong>{c.name}</strong>}{!c.active && <span className="small muted"> (hidden)</span>}</td>
+                  : <strong>{c.name}</strong>}{!c.active && <span className="small muted"> (hidden)</span>}{c.products !== undefined && <span className="small muted"> · {c.products} {c.products === 1 ? 'item' : 'items'}</span>}</td>
                 <td style={{ textAlign: 'right' }}>
                   {renaming && renaming.id === c.id
                     ? <><button type="button" className="btn btn-ghost btn-xs" onClick={() => setRenaming(null)}>Cancel</button><button type="button" className="btn btn-primary btn-xs" disabled={busy || !renaming.name.trim()} onClick={() => change(c.id, { name: renaming.name }, 'Renamed')}>Save</button></>
@@ -45,3 +47,10 @@ export function ExpenseCategories({ business, embedded = false }: { business: st
   );
 }
 
+
+/** Product / menu categories: registered here first, then chosen in the product form. */
+export function ProductCategories({ business, menu = false }: { business: string; menu?: boolean }) {
+  return <ExpenseCategories business={business} embedded endpoint="/product-categories" kicker={menu ? 'Menu' : 'Products'} title={menu ? 'Menu categories' : 'Product categories'}
+    hint={`Register the categories first; then each ${menu ? 'menu item' : 'product'} is put in one of them. Renaming a category moves its ${menu ? 'items' : 'products'} with it. Hidden categories are no longer offered.`}
+    placeholder={menu ? 'New category, e.g. Tea & coffee' : 'New category, e.g. Rice & flour'} />;
+}

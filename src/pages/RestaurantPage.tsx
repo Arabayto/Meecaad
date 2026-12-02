@@ -103,7 +103,11 @@ export function RestaurantPOS() {
   const changed = Boolean(order && edit && !sameLines(edit.lines, origLines));
   const tableName = (id: string) => (tables.data ?? []).find((t: any) => t.id === id)?.name;
 
-  const add = (id: string, d: number) => setCur((c) => ({ ...c, lines: { ...c.lines, [id]: Math.max(0, Math.round(((c.lines[id] ?? 0) + d) * 1000) / 1000) } }));
+  // A newly picked item goes to the top of the order (the newest first); more of one already there stays in place.
+  const add = (id: string, d: number) => setCur((c) => {
+    const qty = Math.max(0, Math.round(((c.lines[id] ?? 0) + d) * 1000) / 1000);
+    return { ...c, lines: c.lines[id] > 0 ? { ...c.lines, [id]: qty } : { [id]: qty, ...Object.fromEntries(Object.entries(c.lines).filter(([k]) => k !== id)) } };
+  });
   const pick = (o: any | null) => {
     setOpenId(o?.id ?? null);
     setEdit(o ? { lines: Object.fromEntries(o.items.map((i: any) => [i.product_id, i.qty])), table: o.table_id ?? '', label: o.label ?? '', note: o.note ?? '' } : null);

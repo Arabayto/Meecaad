@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PackageSearch, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { PackageSearch, Plus, RotateCcw, Tags, Trash2, Upload } from 'lucide-react';
 import { fromCents, get, money, num, patch, post, toCents } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -8,6 +8,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { Tabs } from '../components/Tabs';
 import { ErrorBox, Field, Money, MoneyInput, PageHeader, fmtTime, useLoad, useSubmit } from '../components/ui';
 import { ItemPicture } from './RestaurantPage';
+import { ProductCategories } from '../components/ExpenseCategories';
 import { ProductBulkUpload } from '../components/ProductBulkUpload';
 import { fmtWeight, isWeighted, packText, pricePerKg, quickQty, stockText } from '../components/weight';
 import { expiryState, expiryText } from '../components/expiry';
@@ -85,6 +86,7 @@ export function StockPage({ view }: { view: CatalogView }) {
     </div>
   );
 
+  const [cats, setCats] = useState(false);
   const all = (products.data ?? []).filter((p: any) => p.kind === kind);
   // Category suggestions come only from this business's own items of this kind.
   const categories = [...new Set(all.map((p: any) => p.category).filter(Boolean))] as string[];
@@ -108,6 +110,7 @@ export function StockPage({ view }: { view: CatalogView }) {
       <PageHeader icon={<PackageSearch size={22} />} title={v.title}
         subtitle={menu ? `${live.length} items on the menu${best?.sold_30d ? ` · best seller: ${best.name} (${num(best.sold_30d)} sold in 30 days)` : ''} · ${money(revenue30)} sold in 30 days${unsold ? ` · ${unsold} not sold at all` : ''}` : `Stock value ${money(value)} at cost · ${low} items low or out of stock${expiring.length ? ` · ${expired ? `${expired} expired · ` : ''}${expiring.length - expired} expiring within 30 days` : ''}`}
         actions={can('catalog') && <div className="row">
+          {(view === 'products' || view === 'menu') && <button type="button" className="btn btn-secondary" onClick={() => setCats(true)}><Tags size={16} /> Categories</button>}
           {view === 'products' && <button type="button" className="btn btn-secondary" onClick={() => setBulk(true)}><Upload size={16} /> Bulk upload</button>}
           <button type="button" className="btn btn-primary" onClick={() => setEdit({})}><Plus size={16} /> {v.add}</button>
         </div>} />
@@ -215,6 +218,10 @@ export function StockPage({ view }: { view: CatalogView }) {
         )}
       </div>
 
+      {cats && <Modal open onClose={() => setCats(false)} title={menu ? 'Menu categories' : 'Product categories'} width="md"
+        footer={<button type="button" className="btn btn-primary" onClick={() => setCats(false)}>Done</button>}>
+        <ProductCategories business={business!} menu={menu} />
+      </Modal>}
       {edit && <ProductModal product={edit} view={view} categories={categories} onClose={() => setEdit(null)} onDone={() => { setEdit(null); products.reload(); }} />}
       {removing && <DeleteProductModal product={removing} onClose={() => setRemoving(null)} onDone={() => { setRemoving(null); products.reload(); deleted.reload(); moves.reload(); }} />}
       {bulk && <ProductBulkUpload existing={all.map((p: any) => p.name)} onClose={() => setBulk(false)} onSaved={() => { products.reload(); moves.reload(); }} />}
@@ -228,6 +235,9 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
   const { addToast } = useToast();
   const v = VIEW[view];
   const isNew = !product.id;
+  // Categories are registered first (Categories button) and chosen here — never typed.
+  const registered = useLoad(() => (view === 'fuels' ? Promise.resolve([]) : get('/product-categories', { business })), [business, view]);
+  const catOptions = [...new Set([...(registered.data ?? []).filter((c: any) => c.active).map((c: any) => c.name), ...(product.category ? [product.category] : [])])] as string[];
   const [f, setF] = useState({
     name: product.name ?? '', category: product.category ?? '', kind: product.kind ?? v.kind, unit: product.unit ?? v.unit,
     sku: product.sku ?? '', salePrice: product.sale_price !== undefined ? fromCents(product.sale_price) : '', trackStock: product.track_stock ?? (v.kind === 'menu' ? 0 : 1),
@@ -321,7 +331,15 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
           || (toCents(f.offerPrice) > 0 && !(Number(f.offerQty) >= 1)) || (toCents(f.packPrice) > 0 && !(Number(f.piecePackQty) >= 1))))} onClick={save}>Save</button></>}>
       {simple ? (
       <div className="form-stack">
-        <Field label="Product name"><input className="form-input" value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus placeholder="e.g. Rice 25kg" /></Field>
+        <div className="form-row">
+          <Field label="Product name"><input className="form-input" value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus placeholder="e.g. Rice 25kg" /></Field>
+          <Field label="Category" hint={!catOptions.length ? 'Add categories with the Categories button first.' : undefined}>
+            <select className="form-select" value={f.category} onChange={(e) => set('category', e.target.value)}>
+              <option value="">— No category —</option>
+              {catOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </Field>
+        </div>
         {!isNew && Boolean(product.track_stock) && (
           <div className="form-row">
             <Field label={byPackStock ? `${cap(product.pack_name || 'pack')}s in stock` : `Quantity in stock (${product.unit})`}>
@@ -442,9 +460,11 @@ export function ProductModal({ product, view, categories, onClose, onDone }: { p
         <div className={v.categoryHint ? 'form-row' : ''}>
           <Field label={view === 'fuels' ? 'Fuel name (e.g. Diesel, Petrol)' : 'Name'}><input className="form-input" value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus /></Field>
           {v.categoryHint && (
-            <Field label="Category">
-              <input className="form-input" list={`categories-${view}`} value={f.category} onChange={(e) => set('category', e.target.value)} placeholder={v.categoryHint} />
-              <datalist id={`categories-${view}`}>{categories.map((c) => <option key={c} value={c} />)}</datalist>
+            <Field label="Category" hint={!catOptions.length ? 'No categories yet — add them with the Categories button.' : undefined}>
+              <select className="form-select" value={f.category} onChange={(e) => set('category', e.target.value)}>
+                <option value="">— No category —</option>
+                {catOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
             </Field>
           )}
         </div>

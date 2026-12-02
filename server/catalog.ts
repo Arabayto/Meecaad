@@ -68,6 +68,46 @@ function threePrices(b: any, w: { pack_units: number | null } | null, retail: nu
   return { half, whole };
 }
 
+// ── Product categories (registered first, then chosen) ──────────
+export async function listProductCategories(ctx: Ctx) {
+  const business = String(ctx.url.searchParams.get('business') ?? '');
+  bizScope(ctx, business);
+  return all(ctx.db, `SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.business_id = c.business_id AND p.category = c.name AND p.deleted_at IS NULL) AS products
+    FROM product_categories c WHERE c.business_id = ? ${can(ctx.user, 'catalog', business) ? '' : 'AND c.active = 1'} ORDER BY c.active DESC, c.sort, c.name`, business);
+}
+export async function createProductCategory(ctx: Ctx) {
+  const business = requireBiz(ctx, ctx.body.business, 'catalog');
+  const name = str(ctx.body.name, 'Category name', { required: true, max: 60 })!;
+  if (await first(ctx.db, 'SELECT id FROM product_categories WHERE business_id = ? AND name = ?', business, name)) throw new HttpError(409, 'This category already exists');
+  const id = newId();
+  const tx = new Tx(ctx.db, ctx.user);
+  tx.run('INSERT INTO product_categories (id, business_id, name, created_by, created_at) VALUES (?,?,?,?,?)', id, business, name, ctx.user.id, nowIso());
+  tx.audit('create', 'product_category', id, business, { name });
+  return tx.commit(idemKey(ctx), { id });
+}
+export async function updateProductCategory(ctx: Ctx) {
+  const c = await first<any>(ctx.db, 'SELECT * FROM product_categories WHERE id = ?', ctx.params.id);
+  if (!c) throw new HttpError(404, 'Not found');
+  requireBiz(ctx, c.business_id, 'catalog');
+  const name = str(ctx.body.name ?? c.name, 'Category name', { required: true, max: 60 })!;
+  if (name.toLowerCase() !== c.name.toLowerCase() && await first(ctx.db, 'SELECT id FROM product_categories WHERE business_id = ? AND name = ?', c.business_id, name)) throw new HttpError(409, 'This category already exists');
+  const active = ctx.body.active === undefined ? c.active : bool(ctx.body.active) ? 1 : 0;
+  const tx = new Tx(ctx.db, ctx.user);
+  tx.run('UPDATE product_categories SET name = ?, active = ? WHERE id = ?', name, active, c.id);
+  // Renamed: the products in it follow.
+  if (name !== c.name) tx.run('UPDATE products SET category = ? WHERE business_id = ? AND category = ?', name, c.business_id, c.name);
+  tx.audit('update', 'product_category', c.id, c.business_id, { name, active });
+  return tx.commit(idemKey(ctx), { id: c.id });
+}
+/** A product's category must be one registered for the business (or none). Returns the registered spelling. */
+async function registeredCategory(ctx: Ctx, business: string, raw: unknown, field = 'Category'): Promise<string> {
+  const name = str(raw, field, { max: 60 }) ?? '';
+  if (!name) return '';
+  const c = await first<{ name: string }>(ctx.db, 'SELECT name FROM product_categories WHERE business_id = ? AND name = ? AND active = 1', business, name);
+  if (!c) throw bad(`${field} "${name}" is not registered. Add it with the Categories button first.`);
+  return c.name;
+}
+
 // ── Products ────────────────────────────────────────────────────
 export async function listProducts(ctx: Ctx) {
   const scope = bizScope(ctx, ctx.url.searchParams.get('business'));
@@ -105,6 +145,7 @@ export async function createProduct(ctx: Ctx) {
     ? Number(cents(b.packCost ?? 0, 'Cost of one pack')) / w!.pack_units!
     : Number(cents(b.openingCost ?? 0, 'Cost price'));
   const name = str(b.name, 'Name', { required: true, max: 120 })!;
+  const category = kind === 'fuel' ? '' : await registeredCategory(ctx, business, b.category);
   // Wholesale: sold in whole units only (haaf, sack, kartoon) — so never by weight.
   const wholesale = kind === 'item' && bool(b.wholesale);
   if (wholesale && w) throw bad('A wholesale product is sold in whole units: untick "Sold by weight"');
@@ -115,7 +156,7 @@ export async function createProduct(ctx: Ctx) {
   await freeDeletedNames(ctx, tx, business, [name]);
   tx.run(`INSERT INTO products (id, business_id, name, category, kind, unit, sku, sale_price, avg_cost, track_stock, reorder_level, unit_grams, pack_name, pack_units, quick_qty, created_at, created_by)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, business, name, str(b.category, 'Category', { max: 60 }) ?? '', kind, w ? w.unit : str(b.unit, 'Unit', { max: 20 }) ?? (kind === 'fuel' ? 'L' : 'pcs'),
+    id, business, name, category, kind, w ? w.unit : str(b.unit, 'Unit', { max: 20 }) ?? (kind === 'fuel' ? 'L' : 'pcs'),
     str(b.sku, 'Barcode/SKU', { max: 60 }), kind === 'ingredient' ? 0 : cents(b.salePrice, 'Selling price', { required: false }),
     openingCost, track, track ? qty(b.reorderLevel ?? 0, 'Low-stock level', { min: 0 }) : 0,
     w?.unit_grams ?? null, w?.pack_name ?? null, w?.pack_units ?? null, w?.quick_qty ?? null, nowIso(), ctx.user.id);
@@ -185,11 +226,12 @@ export async function bulkCreateProducts(ctx: Ctx) {
     if (seen.has(key)) throw bad(`${at}: “${name}” is in the file twice`);
     seen.add(key);
     return {
-      id: newId(), name, category: str(r.category, `${at}: category`, { max: 60 }) ?? '',
+      id: newId(), name, category: str(r.category, `${at}: category`, { max: 60 }) ?? '',   // checked against the registered list below
       cost: Number(cents(r.cost ?? 0, `${at}: cost price`)), price: cents(r.price ?? 0, `${at}: selling price`),
       qty: qty(r.qty ?? 0, `${at}: quantity`, { min: 0 }), expiry: expiryDate(r.expiry, `${at}: expiry date`),
     };
   });
+  for (const [i, it] of items.entries()) if (it.category) it.category = await registeredCategory(ctx, business, it.category, `Row ${Number(rows[i].row) || i + 1}: category`);
   const tx = new Tx(ctx.db, ctx.user);
   await freeDeletedNames(ctx, tx, business, items.map((i) => i.name));
   const batch = newId();
@@ -313,8 +355,9 @@ export async function updateProduct(ctx: Ctx) {
   const price = b.salePrice === undefined ? p.sale_price : cents(b.salePrice, 'Selling price');
   const tx = new Tx(ctx.db, ctx.user);
   if (b.name !== undefined && String(b.name).trim() !== p.name) await freeDeletedNames(ctx, tx, p.business_id, [String(b.name)]);
+  const category = b.category === undefined || String(b.category ?? '').trim().toLowerCase() === String(p.category ?? '').toLowerCase() ? p.category : await registeredCategory(ctx, p.business_id, b.category);
   tx.run(`UPDATE products SET name = ?, category = ?, unit = ?, sku = ?, sale_price = ?, reorder_level = ?, active = ? WHERE id = ?`,
-    str(b.name ?? p.name, 'Name', { required: true, max: 120 }), str(b.category ?? p.category, 'Category', { max: 60 }) ?? '',
+    str(b.name ?? p.name, 'Name', { required: true, max: 120 }), category ?? '',
     str(b.unit ?? p.unit, 'Unit', { max: 20 }) ?? p.unit, str(b.sku ?? p.sku, 'Barcode/SKU', { max: 60 }), price,
     b.reorderLevel === undefined ? p.reorder_level : qty(b.reorderLevel, 'Low-stock level', { min: 0 }),
     b.active === undefined ? p.active : bool(b.active) ? 1 : 0, p.id);

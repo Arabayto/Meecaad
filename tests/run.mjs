@@ -980,6 +980,7 @@ try {
     assert.equal((await ct.call('POST', `/products/${mistake}/restore`, {})).status, 403);
     assert.equal((await ct.call('POST', '/products/bulk', { business: 'store', rows: [{ name: 'X', cost: 1, price: 2, qty: 1 }] })).status, 403);
     // Bulk upload: all rows of a part together, retry-safe, duplicates refuse the whole part.
+    await owner.post('/product-categories', { business: 'store', name: 'Drinks' });   // categories are registered first
     const rows = [{ row: 1, name: 'Bulk soap', cost: 50, price: 80, qty: 10 }, { row: 2, name: 'Bulk tea', cost: 200, price: 300, qty: 5, category: 'Drinks' }, { row: 3, name: 'Bulk matches', cost: 5, price: 10, qty: 0 }];
     const key = crypto.randomUUID();
     const up = await owner.post('/products/bulk', { business: 'store', rows }, key);
@@ -1404,6 +1405,23 @@ try {
     await owner.patch(`/products/${cola}`, { multiPrice: false, salePrice: 100 });
     p = (await owner.get('/products?business=store')).find((x) => x.id === cola);
     assert.deepEqual([p.multi_price, p.half_price, p.offer_units, p.pack_price, p.pack_units, p.stock_qty], [0, null, null, null, null, 60]);
+  });
+
+  await step('product categories: registered first, then chosen; renaming moves products; unknown categories refused', async () => {
+    assert.equal((await owner.call('POST', '/products', { business: 'store', name: 'Cat test 1', kind: 'item', category: 'Never registered', salePrice: 100 })).status, 400, 'unregistered category refused');
+    const cat = (await owner.post('/product-categories', { business: 'store', name: 'Cleaning' })).id;
+    assert.equal((await owner.call('POST', '/product-categories', { business: 'store', name: 'cleaning' })).status, 409, 'no duplicates');
+    const id = (await owner.post('/products', { business: 'store', name: 'Cat test 1', kind: 'item', category: 'cleaning', salePrice: 100 })).id;
+    assert.equal((await owner.get('/products?business=store')).find((p) => p.id === id).category, 'Cleaning', 'registered spelling kept');
+    await owner.patch(`/product-categories/${cat}`, { name: 'Cleaning & soap' });
+    assert.equal((await owner.get('/products?business=store')).find((p) => p.id === id).category, 'Cleaning & soap', 'rename moves products');
+    const list = await owner.get('/product-categories?business=store');
+    assert.equal(list.find((c) => c.id === cat).products, 1);
+    // Restaurant menu categories are separate.
+    assert.ok(!(await owner.get('/product-categories?business=restaurant')).some((c) => c.id === cat));
+    // A cashier cannot add categories.
+    const sc = client(); await sc.post('/auth/login', { username: 'storecash', password: 'store-pass-1' });
+    assert.equal((await sc.call('POST', '/product-categories', { business: 'store', name: 'X' })).status, 403);
   });
 
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Download, Upload } from 'lucide-react';
-import { money, num, post, toCents } from '../api';
+import { get, money, num, post, toCents } from '../api';
+import { useLoad } from './ui';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Modal } from './Modal';
@@ -57,7 +58,7 @@ const HEADERS: [keyof Row, RegExp][] = [
   ['qty', /(qty|quant|stock|count)/i], ['expiry', /(expir|exp\.? ?date|^exp$|best ?before|use ?by)/i], ['category', /(categ|group|type)/i],
 ];
 
-export function readRows(text: string, existing: string[]): Row[] {
+export function readRows(text: string, existing: string[], categories?: string[]): Row[] {
   const table = parseTable(text);
   if (!table.length) return [];
   // A first row with words like "name", "cost", "price" is the header: columns can be in any order.
@@ -85,6 +86,7 @@ export function readRows(text: string, existing: string[]): Row[] {
     else if (cost === null) r.problem = `Cost price “${r.cost}” is not a number`;
     else if (price === null) r.problem = `Selling price “${r.price}” is not a number`;
     else if (qty === null) r.problem = `Quantity “${r.qty}” is not a number`;
+    else if (categories && r.category.trim() && !categories.some((c) => c.toLowerCase() === r.category.trim().toLowerCase())) r.problem = `Category “${r.category.trim()}” is not registered (add it with Categories)`;
     else if (expiry === undefined) r.problem = `Expiry “${r.expiry}” is not a date (use 2027-03-31 or 31/03/2027)`;
     if (!r.problem) { seen.add(key); r.cost = cost ?? ''; r.price = price ?? ''; r.qty = qty ?? ''; r.expiry = expiry ?? ''; }
     return r;
@@ -123,7 +125,9 @@ export function ProductBulkUpload({ existing, onClose, onSaved }: { existing: st
   const [savedRows, setSavedRows] = useState<Set<number>>(new Set());
   const [failed, setFailed] = useState<string>('');
   const [uploadId] = useState(() => crypto.randomUUID());
-  const rows = useMemo(() => readRows(text, existing), [text, existing]);
+  const cats = useLoad(() => get('/product-categories', { business }), [business]);
+  const catNames = useMemo(() => (cats.data ? cats.data.filter((c: any) => c.active).map((c: any) => c.name as string) : undefined), [cats.data]);
+  const rows = useMemo(() => readRows(text, existing, catNames), [text, existing, catNames]);
   const good = rows.filter((r) => !r.problem && !savedRows.has(r.row));
   const bad = rows.filter((r) => r.problem && !savedRows.has(r.row));
   const value = good.reduce((s, r) => s + Math.round(Number(r.qty || 0) * toCents(r.cost || '0')), 0);
