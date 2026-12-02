@@ -16,6 +16,7 @@ import { Tabs } from '../components/Tabs';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { ExpenseCategories } from '../components/ExpenseCategories';
 import { RateSettings } from '../components/RateSettings';
+import { Ledger } from './ReportsPage';
 import { isFuelType } from './FuelInventory';
 import { DateRange, ErrorBox, Field, MoneyInput, PageHeader, PartySelect, ReasonModal, Stat, addDays, fmtClock, fmtDuration, fmtTime, useFilters, useLoad, usePolling, useSubmit } from '../components/ui';
 
@@ -560,24 +561,30 @@ export function FuelReports() {
   const S = r.data;
   const hasRate = Boolean(S?.rates?.length);
   const slshTotal = (S?.days ?? []).reduce((t: number, d: any) => t + Math.round((d.sold / 100) * (rateOn(S.rates, d.date) ?? 0)), 0);
+  // The report in clear parts: Summary (figures, day by day), Sales (items, salesmen, shifts), All transactions.
+  const [tab, setTab] = useState('summary');
+  const show = (x: string) => tab === x;
   const cell = (x: any, id: string) => <td key={id} className="num">{money(x.by_method[id] ?? 0)}</td>;
   return (
     <div className="module-page">
       <PageHeader icon={<BarChart3 size={22} />} title="Reports" subtitle={`${from} to ${to} · Hargeisa time`}
         actions={<button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}><Printer size={14} /> Print</button>} />
-      <div className="no-print"><DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /></div>
+      <div className="panel no-print" style={{ paddingBottom: 0 }}><Tabs tabs={[{ key: 'summary', label: 'Summary' }, { key: 'sales', label: 'Sales' }, { key: 'ledger', label: 'All transactions' }]} activeTab={tab} onTabChange={setTab} /></div>
+      {tab === 'ledger' && <div className="panel"><Ledger scope="fuel" /></div>}
+      {tab !== 'ledger' && <div className="no-print"><DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /></div>}
       <ErrorBox error={r.error} />
-      {S && (
+      {tab !== 'ledger' && S && (
         <div className="print-area form-stack">
           <img className="print-only print-logo" src="/logo-full.svg" alt="Meecaad" />
           <h3 className="print-only">Meecaad Fuel Station — sales report {from} to {to}</h3>
-          <section className="stat-grid">
+          {show('summary') && <section className="stat-grid">
             <Stat label="Collected" value={money(S.total.sold)} sub={<>{hasRate && `${slshTotal.toLocaleString('en-US')} SLSH · `}<Trend now={S.total.sold} before={S.previous.sold} label="the period before" /></>} />
             <Stat label="Shifts" value={String(S.shifts)} sub={S.shifts ? `${money(Math.round(S.total.sold / S.shifts))} per shift` : '—'} />
             <Stat label="Received (cash, Zaad, Edahab)" value={money(S.total.sold - S.total.debts)} sub={activeMethods.map((m) => `${m.name} ${money(S.days.reduce((t: number, d: any) => t + (d.by_method[m.id] ?? 0), 0))}`).join(' · ')} />
             <Stat label="Given on credit" value={money(S.total.debts)} sub={S.total.sold ? `${Math.round((S.total.debts / S.total.sold) * 100)}% of sales` : '—'} />
-          </section>
+          </section>}
 
+{show('summary') && <>
           <div className="panel"><div className="panel__header"><div><p>By day</p><h2>Daily reconciliation</h2></div></div>
             <div className="table-wrap">
               <table>
@@ -603,6 +610,8 @@ export function FuelReports() {
             </div>
           </div>
 
+</>}
+          {show('sales') && <>
           <div className="panel"><div className="panel__header"><div><p>By item</p><h2>What was sold</h2></div></div>
             <div className="table-wrap"><table>
               <thead><tr><th>Item</th><th className="num">Quantity</th><th className="num">Sales</th><th className="num">Cost of goods</th><th className="num">Profit on goods</th><th className="num">Share</th></tr></thead>
@@ -629,6 +638,7 @@ export function FuelReports() {
               </table></div>
             </div>
           </div>
+          </>}
         </div>
       )}
     </div>

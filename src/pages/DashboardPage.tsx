@@ -61,10 +61,14 @@ export function DashboardPage() {
   const alertLink = (a: any) => (business ? path(ALERT_PAGE[a.link] ?? a.link) : `/${a.business}${ALERT_PAGE[a.link] ?? a.link}`);
   const redAlerts = d.alerts.filter((a: any) => a.level === 'red').length;
 
+  const costs = now.cogs + now.expenses + now.losses + now.cashDiff;
+  const methods = [...new Set(d.cash.filter((c: any) => d.scope.includes(c.business_id)).map((c: any) => c.method_name))] as string[];
+  const heldBy = (m: string) => d.cash.filter((c: any) => c.method_name === m).reduce((t: number, c: any) => t + c.balance, 0);
+
   return (
     <div className="dashboard">
       <PageHeader icon={<LayoutDashboard size={22} />} title={view === 'all' ? 'All businesses' : businessName(view)}
-        subtitle={`Owner overview · ${d.today}`}
+        subtitle={`Dashboard · ${d.today}`}
         actions={<button type="button" className="btn btn-secondary btn-sm" onClick={() => reload()}><RefreshCw size={14} /> Refresh</button>} />
 
       <div className="row row--between">
@@ -77,23 +81,24 @@ export function DashboardPage() {
         </div>
       </div>
 
-      <section className="stat-grid">
-        <Stat label={`Sales · ${period.label}`} value={money(now.revenue)} sub={<Trend now={now.revenue} before={before.revenue} label={period.vsLabel} />} />
+      {/* 1 — How the business is doing (the period chosen above) */}
+      <h3 className="dash-title">How the business is doing · {period.label}</h3>
+      <section className="stat-grid stat-grid--4">
+        <Stat label="Sales" value={money(now.revenue)} sub={<Trend now={now.revenue} before={before.revenue} label={period.vsLabel} />} />
         <Stat label="Cost of goods sold" value={money(now.cogs)} sub={`Gross profit ${money(now.grossProfit)}`} />
-        <Stat label="Expenses" value={money(now.expenses)} sub="Rent, salaries, fuel, bills…" />
-        <Stat label="Losses & cash differences" value={money(now.losses + now.cashDiff)} tone={now.losses + now.cashDiff > 0 ? 'red' : undefined}
-          sub={`Stock loss ${money(now.losses)} · Cash ${money(now.cashDiff)}`} />
-        <Stat label="Estimated profit" value={money(now.profit)} tone={now.profit < 0 ? 'red' : 'green'} sub={<Trend now={now.profit} before={before.profit} label={period.vsLabel} />} />
+        <Stat label="Expenses" value={money(now.expenses)} sub={now.losses + now.cashDiff ? `+ losses & shortages ${money(now.losses + now.cashDiff)}` : 'Rent, salaries, bills…'} />
+        <Stat label="Profit" value={money(now.profit)} tone={now.profit < 0 ? 'red' : 'green'} sub={<>Sales − costs {money(costs)} · <Trend now={now.profit} before={before.profit} label={period.vsLabel} /></>} />
       </section>
 
-      <section className="stat-grid">
-        <Stat label="Money available now" value={money(cashTotal)} tone={cashTotal < 0 ? 'red' : undefined} sub="Cash + mobile money, all accounts" />
-        <Stat label="Customers owe us (USD)" value={money(owedToUs)} sub={`${sumBy(d.receivable, 'parties')} customers`} />
-        <Stat label="Customers owe us (SLSH)" value={slsh(owedSlsh)} sub={`${sumBy(d.receivableSlsh ?? [], 'parties')} customers`} />
-        <Stat label="We owe suppliers" value={money(weOwe)} sub={`${sumBy(d.payable, 'parties')} suppliers`} />
-        <Stat label="Stock value (at cost)" value={money(stockValue)} />
-        <Stat label="Money received today" value={money(moneyIn)}
-          sub={`Paid out ${money(moneyOut)}: expenses ${money(outBy(['expense']))}, stock & suppliers ${money(outBy(['purchase', 'supplier_payment']))}`} />
+      {/* 2 — Money now */}
+      <h3 className="dash-title">Money now</h3>
+      <section className="stat-grid stat-grid--4">
+        <Stat label="Money held" value={money(cashTotal)} tone={cashTotal < 0 ? 'red' : undefined} sub={methods.map((m) => `${m} ${money(heldBy(m))}`).join(' · ') || 'Cash + mobile money'} />
+        <Stat label="Received today" value={money(moneyIn)} sub={`Paid out ${money(moneyOut)} (expenses ${money(outBy(['expense']))}, suppliers ${money(outBy(['purchase', 'supplier_payment']))})`} />
+        <Stat label="Customers owe us" value={money(owedToUs)} sub={`${slsh(owedSlsh)} · ${sumBy(d.receivable, 'parties')} customers`} />
+        {stockValue > 0 || weOwe > 0
+          ? <Stat label={stockValue > 0 ? 'Stock value (at cost)' : 'We owe suppliers'} value={money(stockValue > 0 ? stockValue : weOwe)} sub={stockValue > 0 ? `We owe suppliers ${money(weOwe)}` : `${sumBy(d.payable, 'parties')} suppliers`} />
+          : <Stat label="We owe suppliers" value={money(weOwe)} sub="nothing owed" />}
       </section>
 
       {view === 'all' && (
@@ -102,8 +107,6 @@ export function DashboardPage() {
             const Icon = ICONS[b.kind];
             const t: Pnl = d.figures[period.key][b.id];
             const y: Pnl = d.figures[period.vs][b.id];
-            const cash = d.cash.filter((c: any) => c.business_id === b.id);
-            const last = d.closings.find((c: any) => c.business_id === b.id)?.last_closed;
             return (
               <div className="biz-card" key={b.id}>
                 <div className="biz-card__head">
@@ -112,113 +115,55 @@ export function DashboardPage() {
                 </div>
                 <div className="kv">
                   <span>Sales ({period.label.toLowerCase()})</span><span>{money(t.revenue)}</span>
-                  <span>Cost of goods</span><span>{money(t.cogs)}</span>
-                  <span>Expenses</span><span>{money(t.expenses)}</span>
-                  <span>Losses & cash differences</span><span style={{ color: t.losses + t.cashDiff > 0 ? '#b91c1c' : undefined }}>{money(t.losses + t.cashDiff)}</span>
+                  <span>Costs & expenses</span><span>{money(t.revenue - t.profit)}</span>
                   <span className="kv-total">Profit</span><span className="kv-total" style={{ color: t.profit < 0 ? '#b91c1c' : '#15803d' }}>{money(t.profit)}</span>
                 </div>
                 <Trend now={t.revenue} before={y.revenue} label={period.vsLabel} />
-                <div className="kv">
-                  {cash.map((c: any) => <Fragment key={c.method_id}><span>{c.method_name}</span><span><Money c={c.balance} /></span></Fragment>)}
-                  <span>Customers owe (USD)</span><span>{money(d.receivable.find((r: any) => r.business_id === b.id)?.total)}</span>
-                  <span>Customers owe (SLSH)</span><span>{slsh((d.receivableSlsh ?? []).find((r: any) => r.business_id === b.id)?.total)}</span>
-                  <span>Owed to suppliers</span><span>{money(d.payable.find((r: any) => r.business_id === b.id)?.total)}</span>
-
-                </div>
               </div>
             );
           })}
         </section>
       )}
 
+      {/* 3 — Needs attention · 4 — Compared with before */}
       <section className="work-grid">
-        <div className="panel panel--wide">
-          <div className="panel__header">
-            <div><p>Compare</p><h2>Sales and profit over time</h2></div>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Period</th><th className="num">Sales</th><th className="num">Costs & expenses</th><th className="num">Profit</th><th>Compared with</th><th className="num">Sales</th><th className="num">Profit</th></tr></thead>
-              <tbody>
-                {PERIODS.map((p) => {
-                  const a: Pnl = d.figures[p.key][key], b: Pnl = d.figures[p.vs][key];
-                  return (
-                    <tr key={p.key}>
-                      <td><strong>{p.label}</strong></td>
-                      <td className="num">{money(a.revenue)}</td>
-                      <td className="num">{money(a.revenue - a.profit)}</td>
-                      <td className="num"><Money c={a.profit} strong /></td>
-                      <td className="muted">{p.vsLabel}</td>
-                      <td className="num">{money(b.revenue)}</td>
-                      <td className="num"><Money c={b.profit} /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="panel__header" style={{ marginTop: 20 }}>
-            <div><p>Where the money is</p><h2>Cash and mobile money balances</h2></div>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Business</th>{[...new Set(d.cash.map((c: any) => c.method_name))].map((m: any) => <th key={m} className="num">{m}</th>)}<th className="num">Total</th></tr></thead>
-              <tbody>
-                {d.scope.map((b: string) => {
-                  const rows = d.cash.filter((c: any) => c.business_id === b);
-                  return (
-                    <tr key={b}>
-                      <td><BizTag id={b} /></td>
-                      {[...new Set(d.cash.map((c: any) => c.method_name))].map((m: any) => <td key={m} className="num"><Money c={rows.find((r: any) => r.method_name === m)?.balance ?? 0} /></td>)}
-                      <td className="num"><Money c={sumBy(rows, 'balance')} strong /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
         <div className="panel">
           <div className="panel__header">
-            <div><p>Needs attention</p><h2>Alerts {d.alerts.length ? `(${d.alerts.length})` : ''}</h2></div>
+            <div><p>Needs attention</p><h2>{d.alerts.length ? `${d.alerts.length} to check` : 'All in order'}</h2></div>
             <AlertTriangle size={18} style={{ color: redAlerts ? '#dc2626' : '#0b8f08' }} />
           </div>
-          {d.alerts.length === 0 ? <div className="mc-note">No problems found. Stock, cash closings and fuel are in order.</div> : (
+          {d.alerts.length === 0 ? <div className="mc-note">Nothing to check: stock, debts and cash are in order.</div> : (
             <ul className="alert-list">
-              {d.alerts.slice(0, 25).map((a: any, i: number) => (
+              {d.alerts.slice(0, 12).map((a: any, i: number) => (
                 <li key={i} className={`alert--${a.level}`} onClick={() => navigate(alertLink(a))}>
-                  <strong>{a.title} <BizTag id={a.business} /></strong>
+                  <strong>{a.title}{view === 'all' && <> <BizTag id={a.business} /></>}</strong>
                   <span>{a.detail}</span>
                 </li>
               ))}
             </ul>
           )}
+          {d.alerts.length > 12 && <p className="small muted">…and {d.alerts.length - 12} more.</p>}
         </div>
-      </section>
-
-      <section className="panel">
-        <div className="panel__header">
-          <div><p>Recent activity</p><h2>Latest transactions {view === 'all' ? 'from all businesses' : `· ${businessName(view)}`}</h2></div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate(path('/reports?tab=ledger'))}>All transactions</button>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>When</th><th>Business</th><th>What happened</th><th className="num">Amount</th><th>By</th></tr></thead>
-            <tbody>
-              {d.activity.map((a: any) => (
-                <tr key={a.id}>
-                  <td className="small">{fmtTime(a.created_at)}{a.entry_date !== a.created_at.slice(0, 10) ? <div className="muted">for {a.entry_date}</div> : null}</td>
-                  <td><BizTag id={a.business_id} /></td>
-                  <td>{a.memo}</td>
-                  <td className="num"><Money c={a.amount} /></td>
-                  <td className="small muted">{a.created_by_name}</td>
-                </tr>
-              ))}
-              {!d.activity.length && <tr><td colSpan={5} className="muted">Nothing recorded yet.</td></tr>}
-            </tbody>
-          </table>
+        <div className="panel">
+          <div className="panel__header"><div><p>Compared with before</p><h2>Sales and profit</h2></div></div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Period</th><th className="num">Sales</th><th className="num">Profit</th></tr></thead>
+              <tbody>
+                {PERIODS.map((p) => {
+                  const a: Pnl = d.figures[p.key][key], b: Pnl = d.figures[p.vs][key];
+                  return (
+                    <tr key={p.key}>
+                      <td><strong>{p.label}</strong><div className="small muted">{p.vsLabel}</div></td>
+                      <td className="num">{money(a.revenue)}<div className="small muted">{money(b.revenue)}</div></td>
+                      <td className="num"><Money c={a.profit} strong /><div className="small muted">{money(b.profit)}</div></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={() => navigate(path('/reports'))}>Open the reports →</button>
         </div>
       </section>
     </div>

@@ -5,7 +5,7 @@ import { get, money, num } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { Modal } from '../components/Modal';
 import { Tabs } from '../components/Tabs';
-import { BizTag, DateRange, ErrorBox, Money, PageHeader, addDays, fmtTime, useLoad } from '../components/ui';
+import { BizTag, DateRange, ErrorBox, Money, PageHeader, Stat, addDays, fmtTime, useLoad } from '../components/ui';
 
 export const TYPE_LABEL: Record<string, string> = {
   sale: 'Sale', sale_void: 'Sale cancelled', sale_return: 'Return / refund', purchase: 'Purchase', purchase_void: 'Purchase cancelled',
@@ -156,20 +156,38 @@ function PnlRow({ label, cols, get: value, strong, muted }: { label: string; col
   );
 }
 
+/**
+ * All transactions, in plain money words: what came in, what went out, and what changed without cash
+ * (credit given, stock bought on credit …). Tap one for the details; the accountant's view is folded away.
+ */
 export function Ledger({ scope }: { scope: string }) {
   const { today } = useAuth();
   const [from, setFrom] = useState(addDays(today, -6));
   const [to, setTo] = useState(today);
   const [type, setType] = useState('');
+  const [flow, setFlow] = useState<'all' | 'in' | 'out'>('all');
   const [q, setQ] = useState('');
   const list = useLoad(() => get('/reports/ledger', { business: scope, from, to, type, q }), [scope, from, to, type, q]);
   const [open, setOpen] = useState<any>(null);
+  const rows = (list.data ?? []).filter((e: any) => flow === 'all' || (flow === 'in' ? e.cash_effect > 0 : e.cash_effect < 0));
+  const moneyIn = (list.data ?? []).reduce((t: number, e: any) => t + Math.max(0, e.cash_effect ?? 0), 0);
+  const moneyOut = (list.data ?? []).reduce((t: number, e: any) => t - Math.min(0, e.cash_effect ?? 0), 0);
   return (
     <>
       <div className="row no-print" style={{ marginBottom: 12 }}>
         <DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} />
+      </div>
+      <section className="stat-grid" style={{ marginBottom: 12 }}>
+        <Stat label="Money in" value={money(moneyIn)} tone="green" sub="cash and mobile money received" />
+        <Stat label="Money out" value={money(moneyOut)} tone={moneyOut ? 'red' : undefined} sub="expenses, suppliers, refunds" />
+        <Stat label="Difference" value={money(moneyIn - moneyOut)} tone={moneyIn - moneyOut < 0 ? 'red' : undefined} sub={`${from} to ${to}`} />
+      </section>
+      <div className="row no-print" style={{ marginBottom: 12 }}>
+        <div className="scope-tabs">
+          {([['all', 'All'], ['in', 'Money in'], ['out', 'Money out']] as const).map(([k, l]) => <button key={k} type="button" className={flow === k ? 'active' : ''} onClick={() => setFlow(k)}>{l}</button>)}
+        </div>
         <select className="form-select" style={{ width: 'auto' }} value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="">All types</option>
+          <option value="">All kinds</option>
           {Object.entries(TYPE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
         <input className="form-input" style={{ maxWidth: 240 }} placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -177,38 +195,65 @@ export function Ledger({ scope }: { scope: string }) {
       <ErrorBox error={list.error} />
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Date</th><th>Business</th><th>Type</th><th>Details</th><th className="num">Amount</th><th className="num">Money effect</th><th>By</th></tr></thead>
+          <thead><tr><th>Date</th><th>What</th><th>Details</th><th className="num">Money in</th><th className="num">Money out</th><th className="num" title="No cash moved: credit given, stock bought on credit …">Other</th><th className="hide-tab">By</th></tr></thead>
           <tbody>
-            {(list.data ?? []).map((e: any) => (
+            {rows.map((e: any) => (
               <tr key={e.id} className="tr--clickable" onClick={async () => setOpen(await get(`/reports/entries/${e.id}`))}>
                 <td className="small">{e.entry_date}<div className="muted">{fmtTime(e.created_at)}</div></td>
-                <td><BizTag id={e.business_id} /></td>
-                <td className="small">{TYPE_LABEL[e.type] ?? e.type}</td>
-                <td className="small">{e.memo}</td>
-                <td className="num"><Money c={e.amount} /></td>
-                <td className="num">{e.cash_effect ? <Money c={e.cash_effect} signed /> : <span className="muted">—</span>}</td>
-                <td className="small muted">{e.created_by_name}</td>
+                <td className="small"><strong>{TYPE_LABEL[e.type] ?? e.type}</strong><div className="muted show-tab">{e.created_by_name}</div>{scope === 'all' && <div><BizTag id={e.business_id} /></div>}</td>
+                <td className="small" style={{ whiteSpace: 'normal', minWidth: 140 }}>{e.memo}</td>
+                <td className="num" style={{ color: '#15803d' }}>{e.cash_effect > 0 ? money(e.cash_effect) : ''}</td>
+                <td className="num" style={{ color: '#b91c1c' }}>{e.cash_effect < 0 ? money(-e.cash_effect) : ''}</td>
+                <td className="num muted">{!e.cash_effect ? money(Math.abs(e.amount)) : ''}</td>
+                <td className="small muted hide-tab">{e.created_by_name}</td>
               </tr>
             ))}
-            {!list.loading && !list.data?.length && <tr><td colSpan={7} className="muted">No transactions.</td></tr>}
+            {!list.loading && !rows.length && <tr><td colSpan={7} className="muted">No transactions.</td></tr>}
           </tbody>
         </table>
       </div>
       <Modal open={Boolean(open)} onClose={() => setOpen(null)} title="Transaction details" width="md">
         {open && (
           <div className="form-stack">
-            <p><strong>{TYPE_LABEL[open.type] ?? open.type}</strong> · {open.entry_date}<br /><span className="small">{open.memo}</span></p>
-            <table>
-              <thead><tr><th>Account</th><th>Detail</th><th className="num">Debit</th><th className="num">Credit</th></tr></thead>
-              <tbody>{open.lines.map((l: any) => (
-                <tr key={l.id}><td>{ACCOUNT_LABEL[l.account]}</td><td className="small">{l.method_name ?? l.customer_name ?? l.supplier_name ?? l.category ?? ''}</td>
-                  <td className="num">{l.amount > 0 ? money(l.amount) : ''}</td><td className="num">{l.amount < 0 ? money(-l.amount) : ''}</td></tr>
-              ))}</tbody>
-            </table>
-            <p className="small muted">For accountants: every transaction balances (debits = credits). Recorded {fmtTime(open.created_at)}.{open.reverses_id ? ' This entry reverses an earlier one.' : ''}</p>
+            <p style={{ margin: 0 }}><strong>{TYPE_LABEL[open.type] ?? open.type}</strong> · {open.entry_date}<br /><span className="small">{open.memo}</span></p>
+            <div className="kv">
+              {open.lines.filter((l: any) => l.amount !== 0).map((l: any) => (
+                <Fragment key={l.id}><span>{plainLine(l)}</span><span style={{ color: l.amount > 0 ? undefined : undefined }}>{money(Math.abs(l.amount))}</span></Fragment>
+              ))}
+            </div>
+            <details>
+              <summary className="small muted">For the accountant (debit / credit)</summary>
+              <table>
+                <thead><tr><th>Account</th><th>Detail</th><th className="num">Debit</th><th className="num">Credit</th></tr></thead>
+                <tbody>{open.lines.map((l: any) => (
+                  <tr key={l.id}><td>{ACCOUNT_LABEL[l.account]}</td><td className="small">{l.method_name ?? l.customer_name ?? l.supplier_name ?? l.category ?? ''}</td>
+                    <td className="num">{l.amount > 0 ? money(l.amount) : ''}</td><td className="num">{l.amount < 0 ? money(-l.amount) : ''}</td></tr>
+                ))}</tbody>
+              </table>
+            </details>
+            <p className="small muted" style={{ margin: 0 }}>Recorded {fmtTime(open.created_at)}.{open.reverses_id ? ' This cancels an earlier one.' : ''}</p>
           </div>
         )}
       </Modal>
     </>
   );
+}
+
+/** One line of a transaction in plain words: "Cash (Zaad) received", "Ali owes more", "Stock went down" … */
+function plainLine(l: any): string {
+  const up = l.amount > 0;
+  const who = l.customer_name ?? l.supplier_name ?? '';
+  switch (l.account) {
+    case 'cash': return `${l.method_name ?? 'Money'} ${up ? 'received' : 'paid out'}`;
+    case 'receivable': return `${who || 'Customer'} ${up ? 'owes more' : 'owes less'}`;
+    case 'payable': return `We owe ${who || 'the supplier'} ${up ? 'less' : 'more'}`;
+    case 'inventory': return `Stock value ${up ? 'went up' : 'went down'}`;
+    case 'sales': return up ? 'Sales taken back' : 'Sales';
+    case 'cogs': return up ? 'Cost of the goods sold' : 'Cost of goods taken back';
+    case 'expense': return `Expense${l.category ? `: ${l.category}` : ''}${up ? '' : ' (cancelled)'}`;
+    case 'stock_loss': return `Stock ${up ? 'loss' : 'gain'}${l.category ? ` (${l.category})` : ''}`;
+    case 'cash_diff': return up ? 'Cash short' : 'Cash over';
+    case 'owner': return up ? 'Taken out by the owner' : "Owner's money in";
+    default: return ACCOUNT_LABEL[l.account] ?? l.account;
+  }
 }

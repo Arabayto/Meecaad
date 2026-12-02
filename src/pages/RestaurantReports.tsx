@@ -8,6 +8,8 @@ import { get, money, num, slsh } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { DateRange, ErrorBox, Money, PageHeader, Stat, fmtTime, useLoad } from '../components/ui';
+import { Tabs } from '../components/Tabs';
+import { Ledger } from './ReportsPage';
 import { ItemPicture } from './RestaurantPage';
 
 const R = 'restaurant';
@@ -139,25 +141,30 @@ export function RestaurantReports() {
   const count = sum(s?.counts, 'sales');
   const days = s ? [...new Set<string>([...s.daily.map((d: any) => d.entry_date), ...s.counts.map((c: any) => c.entry_date)])].sort().reverse() : [];
   const credit = s?.credit?.[0] ?? { given: 0, collected: 0 };
+  // The report in clear parts: Summary, Sales, Money & debts, All transactions.
+  const [tab, setTab] = useState('summary');
+  const show = (x: string) => tab === x;
 
   return (
     <div className="module-page">
       <PageHeader icon={<BarChart3 size={22} />} title="Restaurant reports" subtitle={`${s?.from ?? from} to ${s?.to ?? to}`}
         actions={<button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}><Printer size={14} /> Print</button>} />
-      <div className="no-print"><DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /></div>
+      <div className="panel no-print" style={{ paddingBottom: 0 }}><Tabs tabs={[{ key: 'summary', label: 'Summary' }, { key: 'sales', label: 'Sales' }, { key: 'money', label: 'Money & debts' }, { key: 'ledger', label: 'All transactions' }]} activeTab={tab} onTabChange={setTab} /></div>
+      {tab === 'ledger' && <div className="panel"><Ledger scope={R} /></div>}
+      {tab !== 'ledger' && <div className="no-print"><DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /></div>}
       <ErrorBox error={r.error} />
-      {s && p && (
+      {tab !== 'ledger' && s && p && (
         <div className="print-area form-stack">
           <h3 className="print-only">Meecaad Restaurant &amp; Cafe — {s.from} to {s.to}</h3>
-          <section className="stat-grid">
+          {show('summary') && <section className="stat-grid">
             <Stat label="Sales" value={money(p.revenue)} />
             <Stat label="Expenses" value={money(p.expenses)} />
             <Stat label="Profit (sales − expenses)" value={money(p.profit)} tone={p.profit < 0 ? 'red' : 'green'} sub={<ShiftDiff c={p.cashDiff} />} />
             <Stat label="Paid orders" value={num(count)} sub={count ? `average ${money(Math.round(p.revenue / count))}` : ''} />
-          </section>
+          </section>}
 
-          <div className="grid-2">
-            <div className="panel">
+          {(show('sales') || show('money')) && <div className="grid-2">
+            {show('sales') && <div className="panel">
               <div className="panel__header"><div><p>Money received for sales</p><h2>By payment method</h2></div></div>
               <table><tbody>
                 {s.methods.map((m: any) => <tr key={m.method_id}><td>{m.method_name}</td><td className="num"><Money c={m.total} /></td></tr>)}
@@ -165,17 +172,19 @@ export function RestaurantReports() {
                 {credit.collected > 0 && <tr><td>Debts collected</td><td className="num"><Money c={credit.collected} /></td></tr>}
                 {!s.methods.length && !credit.given && <tr><td className="muted">No sales in this period.</td></tr>}
               </tbody></table>
-            </div>
-            <div className="panel">
+            </div>}
+            {show('money') && <div className="panel">
               <div className="panel__header"><div><p>Where the money went</p><h2>Expenses by category</h2></div></div>
               <table><tbody>
                 {s.expenses.map((e: any) => <tr key={e.category}><td>{e.category}</td><td className="num"><Money c={e.total} /></td></tr>)}
                 {!s.expenses.length && <tr><td className="muted">No expenses in this period.</td></tr>}
+                {credit.given > 0 && <tr><td>Given on credit (customers owe)</td><td className="num"><Money c={credit.given} /></td></tr>}
+                {credit.collected > 0 && <tr><td>Debts collected</td><td className="num"><Money c={credit.collected} /></td></tr>}
               </tbody></table>
-            </div>
-          </div>
+            </div>}
+          </div>}
 
-          <div className="panel">
+          {show('sales') && <div className="panel">
             <div className="panel__header"><div><p>What sold</p><h2>Best sellers</h2></div></div>
             <div className="table-wrap">
               <table>
@@ -190,9 +199,9 @@ export function RestaurantReports() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </div>}
 
-          <div className="panel">
+          {show('summary') && <div className="panel">
             <div className="panel__header"><div><p>Day by day</p><h2>Sales, expenses and profit</h2></div></div>
             <div className="table-wrap">
               <table>
@@ -209,7 +218,7 @@ export function RestaurantReports() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </div>}
         </div>
       )}
     </div>

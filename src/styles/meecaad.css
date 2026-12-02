@@ -383,3 +383,10 @@
   .scope-tabs button, .tabs button { min-height: 40px; }
   table td, table th { padding-top: 12px; padding-bottom: 12px; }
 }
+/* Dashboard: labelled sections, four cards a row on wide screens. */
+.dash-title { margin: 6px 0 -4px; font-size: 13px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--text-muted); }
+@media (min-width: 1100px) { .stat-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1000px) { .work-grid { grid-template-columns: 1fr 1fr; } }
+/* Tablets: drop a column that can wait (shown under another one instead). */
+.show-tab { display: none; }
+@media (max-width: 1199px) { .hide-tab { display: none !important; } .show-tab { display: block; } }

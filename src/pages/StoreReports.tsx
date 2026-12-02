@@ -22,32 +22,37 @@ function Panel({ kicker, title, children, wide }: { kicker: string; title: strin
   return <div className={`panel ${wide ? 'panel--wide' : ''}`}><div className="panel__header"><div><p>{kicker}</p><h2>{title}</h2></div></div>{children}</div>;
 }
 
+/** The report in clear parts: one tab each. */
+const REPORT_TABS = [{ key: 'summary', label: 'Summary' }, { key: 'sales', label: 'Sales' }, { key: 'stock', label: 'Stock' }, { key: 'money', label: 'Money & debts' }, { key: 'ledger', label: 'All transactions' }];
+
 export function StoreReports() {
   const { business, businessName, today } = useAuth();
-  const [tab, setTab] = useState('report');
+  const [tab, setTab] = useState('summary');
+  const isReport = tab !== 'ledger';
   const [from, setFrom] = useState(today.slice(0, 8) + '01');
   const [to, setTo] = useState(today);
-  const r = useLoad(() => (tab === 'report' ? get('/reports/business', { business, from, to }) : Promise.resolve(null)), [business, from, to, tab === 'report']);
+  const r = useLoad(() => (isReport ? get('/reports/business', { business, from, to }) : Promise.resolve(null)), [business, from, to, isReport]);
   const d = r.data;
 
   return (
     <div className="module-page">
       <PageHeader icon={<BarChart3 size={22} />} title={`Reports — ${businessName(business)}`} subtitle={d ? `${d.from} to ${d.to} · compared with ${d.previous.from} to ${d.previous.to}` : 'Sales, profit, stock and debts'}
-        actions={tab === 'report' ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}><Printer size={14} /> Print</button> : undefined} />
-      <div className="panel no-print" style={{ paddingBottom: 0 }}><Tabs tabs={[{ key: 'report', label: 'Report' }, { key: 'ledger', label: 'All transactions' }]} activeTab={tab} onTabChange={setTab} /></div>
+        actions={isReport ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}><Printer size={14} /> Print</button> : undefined} />
+      <div className="panel no-print" style={{ paddingBottom: 0 }}><Tabs tabs={REPORT_TABS} activeTab={tab} onTabChange={setTab} /></div>
       {tab === 'ledger' ? <div className="panel"><Ledger scope={business} /></div> : (
         <>
           <div className="no-print"><DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /></div>
           <ErrorBox error={r.error} />
           {!d && !r.error && <PageSkeleton />}
-          {d && <Report d={d} />}
+          {d && <Report d={d} section={tab} />}
         </>
       )}
     </div>
   );
 }
 
-function Report({ d }: { d: any }) {
+function Report({ d, section }: { d: any; section: string }) {
+  const show = (x: string) => section === x;
   const p = d.profit, pp = d.previous.profit, s = d.sales, ps = d.previous.sales;
   const gross = p.revenue - p.cogs;
   const avg = s.count ? Math.round(s.net / s.count) : 0;
@@ -62,6 +67,7 @@ function Report({ d }: { d: any }) {
       <img className="print-only print-logo" src="/logo-full.svg" alt="Meecaad" />
       <h3 className="print-only">Meecaad Store — {d.from} to {d.to}</h3>
 
+      {show('summary') && (<>
       {/* The key figures, compared with the period before */}
       <section className="kpi-grid">
         <Kpi label="Sales" value={money(p.revenue)} now={p.revenue} before={pp.revenue} sub={`${s.count} sales · average ${money(avg)}`} />
@@ -69,6 +75,9 @@ function Report({ d }: { d: any }) {
         <Kpi label="Expenses" value={money(p.expenses)} now={p.expenses} before={pp.expenses} lowerIsBetter sub={`${pct(p.expenses, p.revenue)} of sales`} />
         <Kpi label="Net profit" value={money(p.profit)} now={p.profit} before={pp.profit} tone={p.profit < 0 ? 'red' : 'green'} sub={`margin ${pct(p.profit, p.revenue)}`} />
       </section>
+      </>)}
+
+      {show('summary') && (<>
       <section className="kpi-grid">
         <Kpi label="Items sold" value={num(s.items)} sub={`${num(d.products.length)} different products`} />
         <Kpi label="Given on credit" value={money(d.credit.given)} sub={`paid back ${money(d.credit.collected)}`} />
@@ -80,7 +89,9 @@ function Report({ d }: { d: any }) {
           sub={`${d.expiry.expired.count} expired · ${d.expiry.within30.count} within 30 days`} />
         <Kpi label="Returns & cancellations" value={money(s.returned + s.cancelled_total)} now={s.returned + s.cancelled_total} before={ps.returned + ps.cancelled_total} lowerIsBetter sub={`${s.returns} returns · ${s.cancelled} cancelled`} />
       </section>
+      </>)}
 
+      {show('summary') && (<>
       <div className="grid-2">
         <Panel kicker="Profit and loss" title="How the profit is made">
           <div className="kv">
@@ -110,7 +121,9 @@ function Report({ d }: { d: any }) {
           </div>
         </Panel>
       </div>
+      </>)}
 
+      {show('sales') && (<>
       <Panel kicker="Products" title="Best sellers — what brings the money and the profit" wide>
         <div className="table-wrap">
           <table>
@@ -127,7 +140,9 @@ function Report({ d }: { d: any }) {
           </table>
         </div>
       </Panel>
+      </>)}
 
+      {show('stock') && (<>
       <div className="grid-2">
         <Panel kicker="Stock" title="Not selling (in stock, no sale in this period)">
           <div className="table-wrap">
@@ -152,7 +167,9 @@ function Report({ d }: { d: any }) {
           </div>
         </Panel>
       </div>
+      </>)}
 
+      {show('stock') && (<>
       <Panel kicker={`Expiry · as of ${d.expiry.today}`} title="Expired and expiring stock — check the shelf" wide>
         <div className="expiry-buckets">
           {[['Expired', d.expiry.expired, 'red'], ['Within 30 days', d.expiry.within30, 'yellow'], ['31–60 days', d.expiry.within60, 'neutral'], ['61–90 days', d.expiry.within90, 'neutral']].map(([label, b, tone]: any) => (
@@ -181,7 +198,9 @@ function Report({ d }: { d: any }) {
         </div>
         {d.expiry.undated > 0 && <p className="small muted" style={{ margin: '8px 0 0' }}>{d.expiry.undated} product{d.expiry.undated === 1 ? '' : 's'} in stock {d.expiry.undated === 1 ? 'has' : 'have'} no expiry date — add it with Edit in Products &amp; Stock to be warned in time.</p>}
       </Panel>
+      </>)}
 
+      {show('sales') && (<>
       <div className="grid-2">
         <Panel kicker="Sales" title="How customers paid">
           <div className="form-stack">
@@ -196,7 +215,9 @@ function Report({ d }: { d: any }) {
           </div>
         </Panel>
       </div>
+      </>)}
 
+      {show('money') && (<>
       <div className="grid-2">
         <Panel kicker="Expenses" title="Where the money went">
           <div className="form-stack">
@@ -213,9 +234,10 @@ function Report({ d }: { d: any }) {
           </div>
         </Panel>
       </div>
+      </>)}
 
       <div className="grid-2">
-        <Panel kicker="Customers" title="Best customers">
+        {show('sales') && <Panel kicker="Customers" title="Best customers">
           <div className="table-wrap">
             <table>
               <thead><tr><th>Customer</th><th className="num">Sales</th><th className="num">Bought for</th></tr></thead>
@@ -225,8 +247,8 @@ function Report({ d }: { d: any }) {
               </tbody>
             </table>
           </div>
-        </Panel>
-        <Panel kicker="Debts now" title="Who owes us · whom we owe">
+        </Panel>}
+        {show('money') && <Panel kicker="Debts now" title="Who owes us · whom we owe">
           <div className="kv">
             {d.debtors.top.map((c: any) => <Fragment key={c.name}><span>{c.name}{c.last_paid ? <span className="small muted"> · paid {c.last_paid}</span> : ''}</span><span>{money(c.balance)}</span></Fragment>)}
             <span className="kv-total">Customers owe us (USD)</span><span className="kv-total">{money(d.debtors.total)}</span>
@@ -235,7 +257,7 @@ function Report({ d }: { d: any }) {
             {d.suppliers.top.map((x: any) => <Fragment key={x.name}><span>{x.name}</span><span>{money(x.balance)}</span></Fragment>)}
             <span className="kv-total">We owe suppliers</span><span className="kv-total">{money(d.suppliers.total)}</span>
           </div>
-        </Panel>
+        </Panel>}
       </div>
     </div>
   );

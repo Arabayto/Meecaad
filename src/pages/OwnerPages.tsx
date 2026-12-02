@@ -147,11 +147,11 @@ export function OwnerReports() {
   const [tab, setTab] = useState('summary');
   const [from, setFrom] = useState(today.slice(0, 8) + '01');
   const [to, setTo] = useState(today);
-  const r = useLoad(() => (tab === 'summary' ? get('/reports/summary', { business: 'all', from, to }) : Promise.resolve(null)), [from, to, tab === 'summary']);
+  const r = useLoad(() => (tab !== 'transactions' ? get('/reports/summary', { business: 'all', from, to }) : Promise.resolve(null)), [from, to, tab !== 'transactions']);
   // The same length of time just before, to compare with.
   const span = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
   const pFrom = addDays(from, -span), pTo = addDays(from, -1);
-  const prev = useLoad(() => (tab === 'summary' ? get('/reports/summary', { business: 'all', from: pFrom, to: pTo }) : Promise.resolve(null)), [pFrom, pTo, tab === 'summary']);
+  const prev = useLoad(() => (tab !== 'transactions' ? get('/reports/summary', { business: 'all', from: pFrom, to: pTo }) : Promise.resolve(null)), [pFrom, pTo, tab !== 'transactions']);
   const now = useLoad(() => get('/dashboard', { business: 'all' }), []);
   const s = r.data;
   const ps = prev.data;
@@ -181,10 +181,10 @@ export function OwnerReports() {
   return (
     <div className="module-page">
       <PageHeader icon={<BarChart3 size={22} />} title="Reports" subtitle="All businesses together"
-        actions={tab === 'summary' ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}><Printer size={14} /> Print</button> : undefined} />
-      <div className="panel" style={{ paddingBottom: 0 }}><Tabs tabs={[{ key: 'summary', label: 'Summary' }, { key: 'transactions', label: 'All transactions' }]} activeTab={tab} onTabChange={setTab} /></div>
+        actions={tab !== 'transactions' ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}><Printer size={14} /> Print</button> : undefined} />
+      <div className="panel" style={{ paddingBottom: 0 }}><Tabs tabs={[{ key: 'summary', label: 'Summary' }, { key: 'sales', label: 'Sales' }, { key: 'money', label: 'Money' }, { key: 'transactions', label: 'All transactions' }]} activeTab={tab} onTabChange={setTab} /></div>
       {tab === 'transactions' && <div className="panel"><Ledger scope="all" /></div>}
-      {tab === 'summary' && (
+      {tab !== 'transactions' && (
         <>
           <div className="no-print"><DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /></div>
           <ErrorBox error={r.error} />
@@ -193,6 +193,7 @@ export function OwnerReports() {
               <img className="print-only print-logo" src="/logo-full.svg" alt="Meecaad" />
               <h3 className="print-only">Meecaad — all businesses — {s.from} to {s.to}</h3>
 
+              {tab === 'summary' && <>
               <p className="small muted" style={{ margin: 0 }}>{s.from} to {s.to} · compared with {pFrom} to {pTo}</p>
               <section className="kpi-grid">
                 <Kpi label="Sales" value={money(all.revenue)} now={all.revenue} before={before.revenue} sub="all businesses" />
@@ -252,8 +253,9 @@ export function OwnerReports() {
                 <p className="small muted" style={{ marginTop: 8 }}>Spent = cost of goods + expenses + losses and cash shortages. Profit = Sales − Spent.</p>
               </div>
 
+              </>}
               <div className="grid-2">
-                <div className="panel">
+                {tab === 'money' && <div className="panel">
                   <div className="panel__header"><div><p>Expenses</p><h2>Where the money went</h2></div></div>
                   <div className="form-stack">
                     {spend.slice(0, 8).map(([cat, v]) => (
@@ -262,8 +264,8 @@ export function OwnerReports() {
                     {spend.length > 8 && <span className="small muted">+ {spend.length - 8} smaller {spend.length - 8 === 1 ? 'item' : 'items'}: {money(spend.slice(8).reduce((t, [, v]) => t + v, 0))}</span>}
                     {!spend.length && <span className="muted">No expenses in this period.</span>}
                   </div>
-                </div>
-                <div className="panel">
+                </div>}
+                {tab === 'sales' && <div className="panel">
                   <div className="panel__header"><div><p>Sales</p><h2>How customers paid</h2></div></div>
                   <div className="kv">
                     {paid.map(([m, v]) => <Fragment key={m}><span>{m}</span><span>{money(v)}</span></Fragment>)}
@@ -271,10 +273,10 @@ export function OwnerReports() {
                     <span>Credit paid back</span><span>{money(credit.collected)}</span>
                   </div>
                   {!paid.length && <span className="muted">No sales in this period.</span>}
-                </div>
+                </div>}
               </div>
 
-              <div className="panel">
+              {tab === 'sales' && <div className="panel">
                 <div className="panel__header"><div><p>Products and dishes</p><h2>Best sellers</h2></div></div>
                 <div className="table-wrap">
                   <table>
@@ -290,9 +292,9 @@ export function OwnerReports() {
                   </table>
                 </div>
                 <p className="small muted" style={{ marginTop: 8 }}>Fuel station items are in the fuel station's own reports.</p>
-              </div>
+              </div>}
 
-              <div className="panel">
+              {tab === 'summary' && <div className="panel">
                 <div className="panel__header"><div><p>Sales</p><h2>Day by day</h2></div></div>
                 <div className="table-wrap">
                   <table>
@@ -307,7 +309,7 @@ export function OwnerReports() {
                     </tbody>
                   </table>
                 </div>
-              </div>
+              </div>}
             </div>
           )}
         </>

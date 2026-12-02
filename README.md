@@ -146,6 +146,22 @@ The books never lose a record, so Delete is safe by design:
 - **A customer who still owes, or a supplier we still owe**, cannot be deleted until it is paid.
 - Two products in one business cannot have the same name. Every delete and restore is in the audit log.
 
+## Roles: Super Admin, Branch Admin, Sales
+
+- **Super Admin** — the owner: every business, the owner admin, all users, settings, payment methods, clean start.
+- **Branch Admin** — the admin of one business (restaurant, store or fuel station): runs it (sales, expenses, cancellations, products / menu, purchases, reports, settings) and its sales team in *Users & Roles*: sees only that business's Sales people, adds them with the Sales role only, never touches owners, other admins or other businesses.
+- **Sales** — sells and takes payments, records small expenses, keeps the stock (fuel station: pump sales and shifts). The old Cashier and Staff roles are both Sales now.
+
+## Categories, menu import, gas inventory, dashboards and reports
+
+- **Categories first**: Products and Menu have a *Categories* button (add, rename, hide); the product and menu forms choose a category from that list. The server refuses a category that is not registered; renaming moves the products with it.
+- **Restaurant menu**: *Bulk menu import* (Excel, CSV or pasted rows: name, category, price) and *Load the common menu* — 80 common items (breakfast, rice / pasta / meat as Nafar and Haaf plates, the tea menu, sambuus, sandwiches, fresh juices such as Liin cambe, Avocado and Saytuun, soft drinks, sweets) to check the prices of and add in one go.
+- **Gas inventory** (fuel station → Inventory): one card per fuel type with its price, litres in stock, value and 30-day sales, each with its own *Change price · Receive · Count · History*; the dashboard lists the fuel types with price and stock.
+- **Newest first**: a product picked in a sale (store) or an order (restaurant) goes to the top of the list.
+- **Dashboard** in four parts: how the business is doing (sales, cost of goods, expenses, profit), money now (held per method, received today, who owes, stock), needs attention, compared with before.
+- **Reports** in tabs: *Summary · Sales · Stock · Money & debts · All transactions* (store); the restaurant, fuel station and owner admin the same way. *All transactions* is in plain words: money in, money out, other (no cash), with totals; the debit / credit view is folded away for the accountant.
+- **Tablets and iPads**: the menu becomes a drawer on portrait iPads; buttons and boxes are finger-sized; sale lines stack on tablets.
+
 ## Users, roles and security
 
 - **Users & Roles** (owner only; in the Owner Admin and the restaurant portal): one account per person with a role in each business; search and filter by business, role and status; last sign-in and devices signed in; sign a person out on every device (e.g. a lost phone); unlock an account; a table of what each role can do; sign-in history (successful and failed attempts, with address).
