@@ -1424,6 +1424,21 @@ try {
     assert.equal((await sc.call('POST', '/product-categories', { business: 'store', name: 'X' })).status, 403);
   });
 
+  await step('restaurant bulk menu import: name, category, price; all or nothing; categories registered first', async () => {
+    const rows = [{ row: 1, name: 'Shaah caano (milk tea)', category: 'Tea & coffee', price: 50 }, { row: 2, name: 'Bariis hilib ari (Nafar)', category: 'Rice & pasta', price: 400 }, { row: 3, name: 'Bariis hilib ari (Haaf)', category: 'Rice & pasta', price: 250 }];
+    assert.equal((await owner.call('POST', '/products/bulk', { business: 'restaurant', rows })).status, 400, 'categories must be registered');
+    for (const name of ['Tea & coffee', 'Rice & pasta']) await owner.post('/product-categories', { business: 'restaurant', name });
+    const r = await owner.post('/products/bulk', { business: 'restaurant', rows });
+    assert.equal(r.count, 3);
+    const menu = (await owner.get('/products?business=restaurant')).filter((p) => r.ids.includes(p.id));
+    assert.deepEqual(menu.map((p) => [p.kind, p.track_stock, p.sale_price]).sort(), [['menu', 0, 250], ['menu', 0, 400], ['menu', 0, 50]]);
+    assert.equal((await owner.call('POST', '/products/bulk', { business: 'restaurant', rows: [{ row: 1, name: 'shaah caano (milk tea)', price: 50 }] })).status, 409, 'already on the menu');
+    assert.equal((await owner.call('POST', '/products/bulk', { business: 'restaurant', rows: [{ row: 1, name: 'No price', price: 0 }] })).status, 400);
+    // It sells like any menu item.
+    const sale = await owner.post('/sales', { business: 'restaurant', items: [{ product: r.ids[1], qty: 1 }], payments: [{ method: 'cash', amount: 400 }] });
+    assert.ok(sale.id);
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.

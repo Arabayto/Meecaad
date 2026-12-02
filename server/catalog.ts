@@ -211,7 +211,8 @@ async function assertNameFree(ctx: Ctx, business: string, name: string, except =
 export async function bulkCreateProducts(ctx: Ctx) {
   const b = ctx.body;
   const business = requireBiz(ctx, b.business, 'catalog');
-  if (business !== 'store') throw bad('Bulk upload is for store products');
+  if (business === 'restaurant') return bulkCreateMenu(ctx, b);
+  if (business !== 'store') throw bad('Bulk upload is for store products and the restaurant menu');
   const rows = Array.isArray(b.rows) ? b.rows : [];
   if (!rows.length) throw bad('No rows to upload');
   if (rows.length > 25) throw bad('At most 25 rows per request');
@@ -251,6 +252,38 @@ export async function bulkCreateProducts(ctx: Ctx) {
   }
   tx.audit('bulk_create', 'product', batch, business, { count: items.length, names: items.map((i) => i.name), value: total });
   return tx.commit(idemKey(ctx), { count: items.length, value: total, ids: items.map((i) => i.id) });
+}
+
+/**
+ * Restaurant menu, many items at once: [{ row, name, category?, price }], up to 25 per request, all or nothing.
+ * Menu items are not stock-counted. Names already on the menu (or twice in the file) are refused;
+ * the category must be registered (Categories).
+ */
+async function bulkCreateMenu(ctx: Ctx, b: any) {
+  const business = 'restaurant';
+  const rows = Array.isArray(b.rows) ? b.rows : [];
+  if (!rows.length) throw bad('No rows to upload');
+  if (rows.length > 25) throw bad('At most 25 rows per request');
+  const existing = new Set((await all<any>(ctx.db, `SELECT LOWER(TRIM(name)) AS n FROM products WHERE business_id = ? AND deleted_at IS NULL`, business)).map((r) => r.n));
+  const seen = new Set<string>();
+  const items: { id: string; name: string; category: string; price: number }[] = [];
+  for (const [i, r] of rows.entries()) {
+    const at = `Row ${Number(r.row) || i + 1}`;
+    const name = str(r.name, `${at}: name`, { required: true, max: 120 })!;
+    const key = name.trim().toLowerCase();
+    if (existing.has(key)) throw new HttpError(409, `${at}: “${name}” is already on the menu`);
+    if (seen.has(key)) throw bad(`${at}: “${name}” is in the list twice`);
+    seen.add(key);
+    items.push({ id: newId(), name, category: await registeredCategory(ctx, business, r.category, `${at}: category`), price: cents(r.price, `${at}: price`, { min: 1 }) });
+  }
+  const tx = new Tx(ctx.db, ctx.user);
+  await freeDeletedNames(ctx, tx, business, items.map((i) => i.name));
+  for (const it of items) {
+    tx.run(`INSERT INTO products (id, business_id, name, category, kind, unit, sku, sale_price, avg_cost, track_stock, reorder_level, created_at, created_by)
+            VALUES (?,?,?,?,'menu','plate',NULL,?,0,0,0,?,?)`, it.id, business, it.name, it.category, it.price, nowIso(), ctx.user.id);
+  }
+  tx.audit('bulk_create', 'menu', items[0].id, business, { count: items.length, names: items.map((i) => i.name) });
+  return tx.commit(idemKey(ctx), { count: items.length, ids: items.map((i) => i.id) });
 }
 
 /** What deleting a product would do (the Delete window explains it before anything changes). */

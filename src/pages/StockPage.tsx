@@ -10,6 +10,7 @@ import { ErrorBox, Field, Money, MoneyInput, PageHeader, fmtTime, useLoad, useSu
 import { ItemPicture } from './RestaurantPage';
 import { ProductCategories } from '../components/ExpenseCategories';
 import { ProductBulkUpload } from '../components/ProductBulkUpload';
+import { MenuBulkUpload } from '../components/MenuBulkUpload';
 import { fmtWeight, isWeighted, packText, pricePerKg, quickQty, stockText } from '../components/weight';
 import { expiryState, expiryText } from '../components/expiry';
 
@@ -111,7 +112,7 @@ export function StockPage({ view }: { view: CatalogView }) {
         subtitle={menu ? `${live.length} items on the menu${best?.sold_30d ? ` · best seller: ${best.name} (${num(best.sold_30d)} sold in 30 days)` : ''} · ${money(revenue30)} sold in 30 days${unsold ? ` · ${unsold} not sold at all` : ''}` : `Stock value ${money(value)} at cost · ${low} items low or out of stock${expiring.length ? ` · ${expired ? `${expired} expired · ` : ''}${expiring.length - expired} expiring within 30 days` : ''}`}
         actions={can('catalog') && <div className="row">
           {(view === 'products' || view === 'menu') && <button type="button" className="btn btn-secondary" onClick={() => setCats(true)}><Tags size={16} /> Categories</button>}
-          {view === 'products' && <button type="button" className="btn btn-secondary" onClick={() => setBulk(true)}><Upload size={16} /> Bulk upload</button>}
+          {(view === 'products' || view === 'menu') && <button type="button" className="btn btn-secondary" onClick={() => setBulk(true)}><Upload size={16} /> {menu ? 'Bulk menu import' : 'Bulk upload'}</button>}
           <button type="button" className="btn btn-primary" onClick={() => setEdit({})}><Plus size={16} /> {v.add}</button>
         </div>} />
       <div className="panel">
@@ -224,7 +225,9 @@ export function StockPage({ view }: { view: CatalogView }) {
       </Modal>}
       {edit && <ProductModal product={edit} view={view} categories={categories} onClose={() => setEdit(null)} onDone={() => { setEdit(null); products.reload(); }} />}
       {removing && <DeleteProductModal product={removing} onClose={() => setRemoving(null)} onDone={() => { setRemoving(null); products.reload(); deleted.reload(); moves.reload(); }} />}
-      {bulk && <ProductBulkUpload existing={all.map((p: any) => p.name)} onClose={() => setBulk(false)} onSaved={() => { products.reload(); moves.reload(); }} />}
+      {bulk && (menu
+        ? <MenuBulkUpload onMenu={all.map((p: any) => p.name)} onClose={() => setBulk(false)} onSaved={() => products.reload()} />
+        : <ProductBulkUpload existing={all.map((p: any) => p.name)} onClose={() => setBulk(false)} onSaved={() => { products.reload(); moves.reload(); }} />)}
       {adjust && <AdjustModal product={adjust} onClose={() => setAdjust(null)} onDone={() => { setAdjust(null); products.reload(); moves.reload(); }} />}
     </div>
   );
