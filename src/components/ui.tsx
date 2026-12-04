@@ -121,6 +121,14 @@ const money2 = (v: string) => {
   const [whole, ...rest] = t.split('.');
   return rest.length ? `${whole}.${rest.join('').slice(0, 2)}` : whole;
 };
+/** Cost box: digits and one dot, as many decimals as typed (costs keep their full precision). */
+export function CostInput({ value, onChange, id, placeholder = '0.00', autoFocus }: { value: string; onChange: (v: string) => void; id?: string; placeholder?: string; autoFocus?: boolean }) {
+  return (
+    <input id={id} className="form-input" inputMode="decimal" value={value} placeholder={placeholder} autoFocus={autoFocus}
+      onFocus={(e) => e.target.select()} onChange={(e) => { const [w, ...r] = e.target.value.replace(/[^0-9.]/g, '').split('.'); onChange(r.length ? `${w}.${r.join('')}` : w); }} />
+  );
+}
+
 export function MoneyInput({ value, onChange, id, placeholder = '0.00', autoFocus }: { value: string; onChange: (v: string) => void; id?: string; placeholder?: string; autoFocus?: boolean }) {
   const shown = /\.\d{3,}/.test(String(value)) && Number.isFinite(Number(value)) ? Number(value).toFixed(2) : value;
   return (

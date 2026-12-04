@@ -34,8 +34,16 @@ const orderTitle = (o: any) => `#${o.number ?? '—'}${o.table_name ? ` · ${o.t
 
 // ── The till ────────────────────────────────────────────────────
 type Lines = Record<string, number>;
-interface Draft { lines: Lines; table: string; label: string; note: string }
-const emptyDraft = (): Draft => ({ lines: {}, table: '', label: '', note: '' });
+interface Draft { lines: Lines; table: string; label: string; note: string; takeaway?: boolean }
+const emptyDraft = (): Draft => ({ lines: {}, table: '', label: '', note: '', takeaway: false });
+
+// Shillings are the restaurant's main currency: prices show in SLSH first, dollars underneath.
+const sl = (n: number | null | undefined) => `${Math.round(n ?? 0).toLocaleString('en-US')} SLSH`;
+const isSafari = (p: any) => String(p?.sku ?? '').startsWith('SAFARI_');
+/** Tea and coffee get the tea takeaway charge; food the food charge; other drinks none (can be changed). */
+const isTea = (p: any) => /\btea\b|shaah|qaxwo|coffee|caano|cadays/i.test(`${p.category ?? ''} ${p.name ?? ''}`);
+const isDrink = (p: any) => /juice|cabitaan|soda|cola|fanta|sprite|pepsi|mirinda|water|biyo|drink|red bull|liin|avocado|saytuun|cambe|babaay|moos|isku dar/i.test(`${p.category ?? ''} ${p.name ?? ''}`);
+const isFood = (p: any) => !isTea(p) && !isDrink(p) && !isSafari(p);
 const DRAFT = 'mc_restaurant_draft';
 function loadDraft(): Draft {
   try {
@@ -50,7 +58,8 @@ const sameLines = (a: Lines, b: Lines) => {
 };
 
 export function RestaurantPOS() {
-  const { today, activeMethods } = useAuth();
+  const { today, activeMethods, can } = useAuth();
+  const [voidSale, setVoidSale] = useState<any>(null);
   const products = useLoad(() => get('/products', { business: 'restaurant' }), []);
   const tables = useLoad(() => get('/restaurant/tables'), []);
   const orders = useLoad(() => get('/restaurant/orders'), []);
@@ -76,7 +85,13 @@ export function RestaurantPOS() {
   const [given, setGiven] = useState('');
   const resetPay = () => { setMethod('cash'); setCustomer(''); setDiscount(''); setShowDiscount(false); setSplit(null); setGiven(''); };
 
-  const [category, setCategory] = useState('');
+  // Categories: several can be chosen; tap again to remove one. None chosen = the whole menu.
+  const [cats, setCats] = useState<string[]>([]);
+  const toggleCat = (c: string) => setCats((x) => (x.includes(c) ? x.filter((y) => y !== c) : [...x, c]));
+  const rates = useLoad(() => get('/rates', { business: 'restaurant' }), []);
+  const rate: number | null = rates.data?.current?.rate ?? null;
+  const safari = useLoad(() => get('/restaurant/safari').catch(() => null), []);
+  const sf = safari.data;
   const [search, setSearch] = useState('');
   const [done, setDone] = useState<{ text: string; sale?: any; ticket?: any } | null>(null);
   const [printing, setPrinting] = useState<{ sale?: any; ticket?: any } | null>(null);
@@ -84,16 +99,27 @@ export function RestaurantPOS() {
   const [saved, setSaved] = useState(0);
   const { run, busy } = useSubmit();
 
-  const menu = (products.data ?? []).filter((p: any) => p.kind === 'menu' && p.active);
+  const allMenu = (products.data ?? []).filter((p: any) => p.kind === 'menu' && p.active);
+  const menu = allMenu.filter((p: any) => !isSafari(p));   // takeaway charges are not dishes
   const categories = [...new Set(menu.map((p: any) => p.category).filter(Boolean))] as string[];
-  const shown = menu.filter((p: any) => (!category || p.category === category) && (!search || p.name.toLowerCase().includes(search.toLowerCase())));
-  const chosen = Object.keys(cur.lines).filter((id) => cur.lines[id] > 0).map((id) => {
-    const p: any = menu.find((m: any) => m.id === id);
+  const shown = menu.filter((p: any) => (!cats.length || cats.includes(p.category)) && (!search || p.name.toLowerCase().includes(search.toLowerCase())));
+  const findItem = (id: string): any => allMenu.find((m: any) => m.id === id) ?? (sf?.food?.id === id ? sf.food : sf?.tea?.id === id ? sf.tea : null);
+  const chosenAll = Object.keys(cur.lines).filter((id) => cur.lines[id] > 0).map((id) => {
+    const p: any = findItem(id);
     const i: any = order?.items.find((x: any) => x.product_id === id);
-    return p ?? (i ? { id, name: i.name, sale_price: i.sale_price } : null);
+    return p ?? (i ? { id, name: i.name, sale_price: i.sale_price, price_slsh: i.price_slsh, sku: i.sku } : null);
   }).filter(Boolean) as any[];
-  const subtotal = useMemo(() => chosen.reduce((s: number, p: any) => s + Math.round(cur.lines[p.id] * p.sale_price), 0), [chosen, cur.lines]);
-  const total = Math.max(0, subtotal - toCents(discount));
+  const chosen = chosenAll.filter((p: any) => !isSafari(p));
+  const safariLines = chosenAll.filter((p: any) => isSafari(p));
+  // Prices: dollars from the Shilling price at today's rate (as the server does), Shillings first on screen.
+  const usd = (p: any) => (p.price_slsh > 0 && rate ? Math.round((p.price_slsh / rate) * 100) : p.sale_price);
+  const shil = (p: any): number | null => (p.price_slsh > 0 ? p.price_slsh : rate ? Math.round((p.sale_price * rate) / 100 / 50) * 50 : null);
+  const subtotal = useMemo(() => chosenAll.reduce((s: number, p: any) => s + Math.round(cur.lines[p.id] * usd(p)), 0), [chosenAll, cur.lines, rate]);
+  const subtotalSl = rate ? chosenAll.reduce((s: number, p: any) => s + cur.lines[p.id] * (shil(p) ?? 0), 0) : null;
+  // The discount is typed in Shillings when the rate is set (dollars otherwise).
+  const discountCents = rate ? Math.round(((Number(discount.replace(/,/g, '')) || 0) / rate) * 100) : toCents(discount);
+  const total = Math.max(0, subtotal - discountCents);
+  const totalSl = subtotalSl === null ? null : Math.max(0, subtotalSl - (Number(discount.replace(/,/g, '')) || 0));
   const count = chosen.reduce((s: number, p: any) => s + cur.lines[p.id], 0);
   const payments: PayLine[] = split ?? (method === 'credit' ? [] : [{ method, amount: total ? fromCents(total) : '' }]);
   const paid = payments.reduce((s, p) => s + toCents(p.amount), 0);
@@ -104,22 +130,39 @@ export function RestaurantPOS() {
   const tableName = (id: string) => (tables.data ?? []).find((t: any) => t.id === id)?.name;
 
   // A newly picked item goes to the top of the order (the newest first); more of one already there stays in place.
+  const bump = (lines: Lines, id: string, d: number): Lines => {
+    const qty = Math.max(0, Math.round(((lines[id] ?? 0) + d) * 1000) / 1000);
+    return lines[id] > 0 ? { ...lines, [id]: qty } : { [id]: qty, ...Object.fromEntries(Object.entries(lines).filter(([k]) => k !== id)) };
+  };
+  // With takeaway (Safari) on, each food plate adds a food box and each tea a tea cup (changeable below).
   const add = (id: string, d: number) => setCur((c) => {
-    const qty = Math.max(0, Math.round(((c.lines[id] ?? 0) + d) * 1000) / 1000);
-    return { ...c, lines: c.lines[id] > 0 ? { ...c.lines, [id]: qty } : { [id]: qty, ...Object.fromEntries(Object.entries(c.lines).filter(([k]) => k !== id)) } };
+    let lines = bump(c.lines, id, d);
+    const p = findItem(id);
+    if (c.takeaway && sf && p && !isSafari(p)) {
+      if (isTea(p) && sf.tea) lines = { ...lines, [sf.tea.id]: Math.max(0, (lines[sf.tea.id] ?? 0) + d) };
+      else if (isFood(p) && sf.food) lines = { ...lines, [sf.food.id]: Math.max(0, (lines[sf.food.id] ?? 0) + d) };
+    }
+    return { ...c, lines };
+  });
+  const setTakeaway = (on: boolean) => setCur((c) => {
+    if (!sf) return c;
+    const rest = Object.fromEntries(Object.entries(c.lines).filter(([k]) => k !== sf.food?.id && k !== sf.tea?.id));
+    if (!on) return { ...c, takeaway: false, lines: rest };
+    const count = (f: (p: any) => boolean) => Object.entries(rest).reduce((t, [k, q]) => { const p = findItem(k); return t + (p && f(p) ? q : 0); }, 0);
+    return { ...c, takeaway: true, lines: { ...rest, ...(sf.food ? { [sf.food.id]: count(isFood) } : {}), ...(sf.tea ? { [sf.tea.id]: count(isTea) } : {}) } };
   });
   const pick = (o: any | null) => {
     setOpenId(o?.id ?? null);
-    setEdit(o ? { lines: Object.fromEntries(o.items.map((i: any) => [i.product_id, i.qty])), table: o.table_id ?? '', label: o.label ?? '', note: o.note ?? '' } : null);
+    setEdit(o ? { lines: Object.fromEntries(o.items.map((i: any) => [i.product_id, i.qty])), table: o.table_id ?? '', label: o.label ?? '', note: o.note ?? '', takeaway: o.items.some((i: any) => isSafari(i)) } : null);
     resetPay(); setDone(null);
   };
   // An open order that was paid or cancelled elsewhere: back to a new order.
   useEffect(() => { if (openId && orders.data && !order) { setOpenId(null); setEdit(null); } }, [openId, orders.data, order]);
 
-  const items = () => chosen.map((p: any) => ({ product: p.id, qty: cur.lines[p.id] }));
-  const ticketOf = (number: number | undefined, d: Draft) => ({ number, table: tableName(d.table), label: d.label, note: d.note, items: chosen.map((p: any) => ({ name: p.name, qty: d.lines[p.id] })) });
+  const items = () => chosenAll.map((p: any) => ({ product: p.id, qty: cur.lines[p.id] }));
+  const ticketOf = (number: number | undefined, d: Draft) => ({ number, table: tableName(d.table), label: [d.takeaway ? 'TAKEAWAY (Safari)' : '', d.label].filter(Boolean).join(' · '), note: d.note, items: chosen.map((p: any) => ({ name: p.name, qty: d.lines[p.id] })) });
   const finished = () => { resetPay(); orders.reload(); tables.reload(); customers.reload(); setSaved((n) => n + 1); };
-  const pay = { date: today, customer: customer || undefined, discount: toCents(discount), payments: payments.map((p) => ({ method: p.method, amount: toCents(p.amount) })) };
+  const pay = { date: today, customer: customer || undefined, discount: discountCents, payments: payments.map((p) => ({ method: p.method, amount: toCents(p.amount) })) };
 
   const payNow = async () => {
     const r: any = await run((key) => (order
@@ -180,9 +223,9 @@ export function RestaurantPOS() {
             <input className="form-input" style={{ flex: 1 }} placeholder="Search the menu" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           {categories.length > 1 && (
-            <div className="scope-tabs" style={{ marginBottom: 10 }}>
-              <button type="button" className={!category ? 'active' : ''} onClick={() => setCategory('')}>All</button>
-              {categories.map((c) => <button key={c} type="button" className={category === c ? 'active' : ''} onClick={() => setCategory(c)}>{c}</button>)}
+            <div className="scope-tabs" style={{ marginBottom: 10 }} role="group" aria-label="Categories (choose one or more)">
+              <button type="button" className={!cats.length ? 'active' : ''} onClick={() => setCats([])}>All</button>
+              {categories.map((c) => <button key={c} type="button" aria-pressed={cats.includes(c)} className={cats.includes(c) ? 'active' : ''} onClick={() => toggleCat(c)}>{c}</button>)}
             </div>
           )}
           <div className="menu-grid menu-grid--compact">
@@ -191,7 +234,7 @@ export function RestaurantPOS() {
                 <button type="button" className="menu-tile__main" onClick={() => add(p.id, 1)}>
                   <ItemPicture item={p} size={52} />
                   <strong>{p.name}</strong>
-                  <span className="price">{money(p.sale_price)}</span>
+                  {shil(p) !== null ? <><span className="price">{sl(shil(p))}</span><span className="price-usd">{money(usd(p))}</span></> : <span className="price">{money(p.sale_price)}</span>}
                 </button>
                 {cur.lines[p.id] > 0 && <span className="menu-tile__count">{num(cur.lines[p.id])}</span>}
               </div>
@@ -207,6 +250,7 @@ export function RestaurantPOS() {
               <CheckCircle2 size={18} />
               <span>{done.text}</span>
               {done.sale && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setPrinting({ sale: done.sale })}><Printer size={13} /> Receipt</button>}
+              {done.sale && can('void') && done.sale.status === 'completed' && <button type="button" className="btn btn-ghost btn-xs btn-danger-text" onClick={() => setVoidSale(done.sale)}>Cancel this sale</button>}
               {done.ticket && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setPrinting({ ticket: done.ticket })}><Printer size={13} /> Kitchen</button>}
               <button type="button" className="btn btn-ghost btn-xs" onClick={() => setDone(null)} aria-label="Hide"><X size={13} /></button>
             </div>
@@ -222,15 +266,37 @@ export function RestaurantPOS() {
             <div>
               {chosen.map((p: any) => (
                 <div className="cart-line" key={p.id}>
-                  <div><strong>{p.name}</strong><div className="muted small">{money(p.sale_price)} each</div></div>
+                  <div><strong>{p.name}</strong><div className="muted small">{shil(p) !== null ? `${sl(shil(p))} each · ${money(usd(p))}` : `${money(usd(p))} each`}</div></div>
                   <div className="qty-box">
                     <button type="button" onClick={() => add(p.id, -1)} aria-label={`One less ${p.name}`}><Minus size={14} /></button>
                     <span className="qty-box__n">{num(cur.lines[p.id])}</span>
                     <button type="button" onClick={() => add(p.id, 1)} aria-label={`One more ${p.name}`}><Plus size={14} /></button>
                   </div>
-                  <div className="num">{money(Math.round(cur.lines[p.id] * p.sale_price))}</div>
+                  <div className="num">{shil(p) !== null ? <><strong>{sl(cur.lines[p.id] * (shil(p) ?? 0))}</strong><div className="small muted">{money(Math.round(cur.lines[p.id] * usd(p)))}</div></> : money(Math.round(cur.lines[p.id] * usd(p)))}</div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {chosen.length > 0 && sf && (
+            <div className={`rpos-safari ${cur.takeaway ? 'on' : ''}`}>
+              <label className="row" style={{ gap: 8, fontWeight: 700 }}><input type="checkbox" checked={Boolean(cur.takeaway)} onChange={(e) => setTakeaway(e.target.checked)} /> Takeaway (Safari)</label>
+              {cur.takeaway && (
+                <div className="rpos-safari__rows">
+                  {[['Food', sf.food], ['Tea', sf.tea]].filter(([, x]) => x).map(([label, x]: any) => (
+                    <div key={x.id} className="cart-line">
+                      <div><strong>{label} takeaway</strong><div className="muted small">{sl(x.price_slsh)} each · {money(usd(x))}</div></div>
+                      <div className="qty-box">
+                        <button type="button" onClick={() => add(x.id, -1)} aria-label={`One less ${label} takeaway`}><Minus size={14} /></button>
+                        <span className="qty-box__n">{num(cur.lines[x.id] ?? 0)}</span>
+                        <button type="button" onClick={() => add(x.id, 1)} aria-label={`One more ${label} takeaway`}><Plus size={14} /></button>
+                      </div>
+                      <div className="num"><strong>{sl((cur.lines[x.id] ?? 0) * x.price_slsh)}</strong></div>
+                    </div>
+                  ))}
+                  {!rate && <div className="mc-warn">Set the restaurant exchange rate (Settings) to charge takeaway in Shillings.</div>}
+                </div>
+              )}
             </div>
           )}
 
@@ -250,7 +316,8 @@ export function RestaurantPOS() {
 
           {chosen.length > 0 && (
             <div className="rpos-pay">
-              <div className="cart-total"><span>{num(count)} items{toCents(discount) > 0 ? ` · −${money(toCents(discount))}` : ''}</span><span>{money(total)}</span></div>
+              <div className="cart-total"><span>{num(count)} items{safariLines.length ? ' + takeaway' : ''}{discountCents > 0 ? ` · −${rate ? sl(Number(discount.replace(/,/g, ''))) : money(discountCents)}` : ''}</span>
+                <span className="cart-total__amt">{totalSl !== null ? <>{sl(totalSl)}<small>{money(total)}</small></> : money(total)}</span></div>
               {!split && (
                 <div className="method-picker">
                   {activeMethods.map((m) => <button key={m.id} type="button" className={`btn ${method === m.id ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMethod(m.id)}>{m.name}</button>)}
@@ -260,8 +327,13 @@ export function RestaurantPOS() {
               {split && <PaymentsEditor value={split} total={total} onChange={setSplit} />}
               {cashIn > 0 && !split && (
                 <div className="rpos-change">
-                  <Field label="Cash given"><MoneyInput value={given} onChange={setGiven} /></Field>
-                  <div><span className="muted small">Change</span><strong>{money(Math.max(0, toCents(given) - cashIn))}</strong></div>
+                  {rate ? <>
+                    <Field label="Cash given (SLSH)"><input className="form-input" inputMode="numeric" value={given} placeholder="0" onChange={(e) => { const d = e.target.value.replace(/[^0-9]/g, ''); setGiven(d ? Number(d).toLocaleString('en-US') : ''); }} /></Field>
+                    <div><span className="muted small">Change</span><strong>{sl(Math.max(0, (Number(given.replace(/,/g, '')) || 0) - (method === 'cash' && !split && totalSl !== null ? totalSl : Math.round((cashIn * rate) / 100))))}</strong></div>
+                  </> : <>
+                    <Field label="Cash given"><MoneyInput value={given} onChange={setGiven} /></Field>
+                    <div><span className="muted small">Change</span><strong>{money(Math.max(0, toCents(given) - cashIn))}</strong></div>
+                  </>}
                 </div>
               )}
               {unpaid > 0 && (
@@ -270,7 +342,9 @@ export function RestaurantPOS() {
                 </Field>
               )}
               {unpaid < 0 && <div className="mc-error">Payments are more than the total. Enter only the amount kept.</div>}
-              {showDiscount && <Field label="Discount"><MoneyInput value={discount} onChange={setDiscount} /></Field>}
+              {showDiscount && <Field label={rate ? 'Discount (SLSH)' : 'Discount'}>{rate
+                ? <input className="form-input" inputMode="numeric" value={discount} placeholder="0" onChange={(e) => { const d = e.target.value.replace(/[^0-9]/g, ''); setDiscount(d ? Number(d).toLocaleString('en-US') : ''); }} />
+                : <MoneyInput value={discount} onChange={setDiscount} />}</Field>}
               <div className="rpos-links">
                 {!showDiscount && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setShowDiscount(true)}>+ Discount</button>}
                 {split
@@ -281,7 +355,7 @@ export function RestaurantPOS() {
           )}
 
           {chosen.length > 0 && <button type="button" className="btn btn-primary btn-block rpos-paybtn" disabled={blocked} onClick={payNow}>
-            {busy ? 'Saving…' : unpaid > 0 && paid === 0 ? `Save ${money(total)} on credit` : `Pay ${money(paid)}${unpaid > 0 ? ` · ${money(unpaid)} on credit` : ''}`}
+            {busy ? 'Saving…' : unpaid > 0 && paid === 0 ? `Save ${totalSl !== null ? sl(totalSl) : money(total)} on credit` : `Pay ${totalSl !== null && unpaid === 0 ? `${sl(totalSl)} (${money(paid)})` : money(paid)}${unpaid > 0 ? ` · ${money(unpaid)} on credit` : ''}`}
           </button>}
           {chosen.length > 0 && (!order || changed) && (
             <button type="button" className="btn btn-secondary btn-block" disabled={busy || !chosen.length} onClick={send}>
@@ -291,7 +365,7 @@ export function RestaurantPOS() {
           {order && (
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <button type="button" className="btn btn-ghost btn-xs" onClick={() => setPrinting({ ticket: ticketOf(order.number, cur) })}><Printer size={12} /> Kitchen ticket</button>
-              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setCancelling(order)}>Cancel order</button>
+              <button type="button" className="btn btn-danger btn-sm" onClick={() => setCancelling(order)}><X size={14} /> Cancel order</button>
             </div>
           )}
         </div>
@@ -304,12 +378,15 @@ export function RestaurantPOS() {
       {chosen.length > 0 && (
         <div className="order-bar no-print">
           <button type="button" className="order-bar__summary" onClick={() => document.querySelector('.rpos-cart')?.scrollIntoView({ behavior: 'smooth' })}>
-            <strong>{num(count)} items · {money(total)}</strong><span>{order ? `Order #${order.number}` : 'Payment & send'}</span>
+            <strong>{num(count)} items · {totalSl !== null ? sl(totalSl) : money(total)}</strong><span>{order ? `Order #${order.number}` : 'Payment & send'}</span>
           </button>
           <button type="button" className="btn btn-primary" onClick={() => document.querySelector('.rpos-pay')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Pay / send</button>
         </div>
       )}
 
+      {voidSale && <ReasonModal open onClose={() => setVoidSale(null)} title={`Cancel sale #${voidSale.number}?`} action={`/sales/${voidSale.id}/void`} confirmLabel="Cancel sale"
+        message="The money is taken back out of the payment method, it no longer counts as a sale, and any debt from it is removed. The cancellation is kept in the records."
+        onDone={() => { setVoidSale(null); setDone(null); finished(); }} />}
       {cancelling && <ReasonModal open onClose={() => setCancelling(null)} title={`Cancel order ${orderTitle(cancelling)}?`} action={`/restaurant/orders/${cancelling.id}/cancel`}
         confirmLabel="Cancel order" message="Nothing was paid yet, so money does not change. The cancellation is recorded." onDone={() => { pick(null); orders.reload(); tables.reload(); }} />}
       <Modal open={Boolean(printing)} onClose={() => setPrinting(null)} title={printing?.sale ? 'Receipt' : 'Kitchen ticket'} width="sm"

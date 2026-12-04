@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Download, Upload } from 'lucide-react';
-import { get, money, num, post, toCents } from '../api';
+import { get, money, num, post, toCents, toCostCents } from '../api';
 import { useLoad } from './ui';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -130,7 +130,7 @@ export function ProductBulkUpload({ existing, onClose, onSaved }: { existing: st
   const rows = useMemo(() => readRows(text, existing, catNames), [text, existing, catNames]);
   const good = rows.filter((r) => !r.problem && !savedRows.has(r.row));
   const bad = rows.filter((r) => r.problem && !savedRows.has(r.row));
-  const value = good.reduce((s, r) => s + Math.round(Number(r.qty || 0) * toCents(r.cost || '0')), 0);
+  const value = good.reduce((s, r) => s + Math.round(Number(r.qty || 0) * toCostCents(r.cost || '0')), 0);
 
   const download = () => {
     const a = document.createElement('a');
@@ -155,7 +155,7 @@ export function ProductBulkUpload({ existing, onClose, onSaved }: { existing: st
         const key = `${uploadId}-${part[0].row}-${part[part.length - 1].row}-${part.length}`;
         await post('/products/bulk', {
           business, date: today,
-          rows: part.map((r) => ({ row: r.row, name: r.name.trim(), category: r.category.trim(), cost: toCents(r.cost || '0'), price: toCents(r.price || '0'), qty: Number(r.qty || 0), expiry: r.expiry || undefined })),
+          rows: part.map((r) => ({ row: r.row, name: r.name.trim(), category: r.category.trim(), cost: toCostCents(r.cost || '0'), price: toCents(r.price || '0'), qty: Number(r.qty || 0), expiry: r.expiry || undefined })),
         }, key);
         part.forEach((r) => done.add(r.row));
         setSavedRows(new Set(done));
@@ -210,12 +210,12 @@ export function ProductBulkUpload({ existing, onClose, onSaved }: { existing: st
                     <tr key={r.row} className={savedRows.has(r.row) ? 'bulk-row--saved' : r.problem ? 'bulk-row--bad' : ''}>
                       <td className="small muted">{r.row}</td>
                       <td><strong>{r.name || '—'}</strong></td>
-                      <td className="num">{r.problem ? r.cost : money(toCents(r.cost || '0'))}</td>
+                      <td className="num">{r.problem ? r.cost : '$' + (r.cost || '0')}</td>
                       <td className="num">{r.problem ? r.price : money(toCents(r.price || '0'))}</td>
                       <td className="num">{r.problem ? r.qty : num(Number(r.qty || 0))}</td>
                       <td className="small">{r.category}</td>
                       <td className="small">{r.expiry}</td>
-                      <td className="small">{savedRows.has(r.row) ? 'Saved' : r.problem ? <span className="pos-out">{r.problem}</span> : r.price && toCents(r.price) < toCents(r.cost || '0') ? <span className="muted">below cost</span> : 'OK'}</td>
+                      <td className="small">{savedRows.has(r.row) ? 'Saved' : r.problem ? <span className="pos-out">{r.problem}</span> : r.price && toCents(r.price) < toCostCents(r.cost || '0') ? <span className="muted">below cost</span> : 'OK'}</td>
                     </tr>
                   ))}
                 </tbody>

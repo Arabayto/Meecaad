@@ -4,7 +4,7 @@
 // the sales team sells at. Receiving stock records what it cost and how it was paid.
 import { useState } from 'react';
 import { History, Package, Plus } from 'lucide-react';
-import { get, money, patch, post, toCents } from '../api';
+import { costText, get, money, patch, post, toCents, toCostCents } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
@@ -154,12 +154,12 @@ function ItemModal({ item, rate, existing, onClose, onDone }: { item: any; rate:
   const isNew = !item.id;
   const [f, setF] = useState({
     name: item.name ?? '', category: item.category ?? '', unit: item.unit ?? 'L', currency: (item.currency ?? 'USD') as 'USD' | 'SLSH',
-    cost: item.cost_price ? String(Math.round(item.cost_price * 10) / 1000) : '',
+    cost: item.cost_price ? costText(item.cost_price) : '',
     price: item.price ? (item.currency === 'SLSH' ? String(item.price) : (item.price / 100).toFixed(2)) : '',
     track: Boolean(item.track_stock ?? 1), openingQty: '', reorder: item.reorder_level ? String(item.reorder_level) : '', active: Boolean(item.active ?? 1),
   });
   const { run, busy } = useSubmit();
-  const costC = Math.round(Number(f.cost || 0) * 100 * 1000) / 1000;   // cents, fractions allowed
+  const costC = toCostCents(f.cost || 0);   // cents, as precise as typed
   const priceVal = f.currency === 'USD' ? toCents(f.price) : Math.round(Number(f.price) || 0);
   const sellC = f.currency === 'USD' ? priceVal : rate ? (priceVal / rate) * 100 : null;
   const margin = sellC !== null && priceVal > 0 && costC > 0 ? sellC - costC : null;
@@ -221,7 +221,7 @@ function StockModal({ item, type, onClose, onDone }: { item: any; type: 'receive
   const [reason, setReason] = useState('');
   const { run, busy } = useSubmit();
   const n = Number(v);
-  const costC = Math.round(Number(cost || 0) * 100 * 1000) / 1000;
+  const costC = toCostCents(cost || 0);
   const total = Math.round(n * costC);
   const diff = type === 'count' && v !== '' ? Math.round((n - item.stock_qty) * 1000) / 1000 : 0;
   const ok = v !== '' && n >= 0 && (type === 'received' ? n > 0 && (paid !== 'owed' || supplier) : diff !== 0 && reason.trim() !== '');

@@ -779,7 +779,7 @@ try {
     assert.equal(rec.total, 50000);
     assert.equal((await fm.get('/suppliers?business=fuel')).find((x) => x.id === depot).balance - owedBefore, 50000, 'owed to the supplier');
     const d1 = (await fm.get('/fuel/items')).find((i) => i.id === diesel);
-    assert.deepEqual([d1.stock_qty, d1.cost_price], [1479, Math.round(((979 * 95 + 50000) / 1479) * 1e6) / 1e6], 'average cost');
+    assert.deepEqual([d1.stock_qty, d1.cost_price], [1479, Math.round(((979 * 95 + 50000) / 1479) * 1e9) / 1e9], 'average cost');
     await fc.post(`/fuel/items/${oil}/stock`, { type: 'received', qty: 5, unitCost: 500, method: 'cash' });   // paid in cash
     // Counts: a difference needs a reason; the loss is recorded at cost.
     assert.equal((await fc.call('POST', `/fuel/items/${diesel}/stock`, { type: 'count', counted: 1400 })).status, 400);
@@ -1467,6 +1467,58 @@ try {
     assert.equal((await rc.call('GET', '/users')).status, 403);
     const ns = client(); await ns.post('/auth/login', { username: 'newseller', password: 'seller-pass-10' });
     assert.ok((await ns.get('/bootstrap')).user.roles.store === 'staff');
+  });
+
+  await step('restaurant in Shillings: prices, takeaway (Safari) charges, cancelling orders and sales', async () => {
+    await owner.post('/rates', { business: 'restaurant', rate: 10000 });
+    const cat = (await owner.get('/product-categories?business=restaurant')).find((c) => c.name === 'Tea & coffee') ? 'Tea & coffee' : null;
+    // A dish priced in Shillings: the dollar price follows at the rate.
+    const plate = (await owner.post('/products', { business: 'restaurant', name: 'Bariis SLSH (Nafar)', kind: 'menu', salePrice: 0, priceSlsh: 45000 })).id;
+    const tea = (await owner.post('/products', { business: 'restaurant', name: 'Shaah SLSH', kind: 'menu', category: cat ?? '', salePrice: 0, priceSlsh: 5000 })).id;
+    let m = (await owner.get('/products?business=restaurant')).find((x) => x.id === plate);
+    assert.deepEqual([m.price_slsh, m.sale_price], [45000, 450]);
+    // Takeaway charges: made on first use, 2,000 and 1,000 SLSH, hidden from the menu, changeable.
+    const sf = await owner.get('/restaurant/safari');
+    assert.deepEqual([sf.food.price_slsh, sf.tea.price_slsh, sf.food.sale_price, sf.tea.sale_price], [2000, 1000, 20, 10]);
+    // 2 plates + 1 tea, takeaway: 2 food boxes + 1 tea cup. Total 45,000×2 + 5,000 + 2,000×2 + 1,000 = 100,000 SLSH = $10.
+    const order = await owner.post('/restaurant/orders', { items: [{ product: plate, qty: 2 }, { product: tea, qty: 1 }, { product: sf.food.id, qty: 2 }, { product: sf.tea.id, qty: 1 }], label: 'Takeaway' });
+    const open = (await owner.get('/restaurant/orders')).find((o) => o.id === order.id);
+    assert.deepEqual([open.total, open.total_slsh], [1000, 100000]);
+    const paid = await owner.post(`/restaurant/orders/${order.id}/pay`, { date: today, payments: [{ method: 'cash', amount: 1000 }] });
+    const sale = await owner.get(`/sales/${paid.id}`);
+    assert.deepEqual(sale.items.map((i) => [i.name, i.qty, i.line_total]), [['Bariis SLSH (Nafar)', 2, 900], ['Shaah SLSH', 1, 50], ['Safari — food takeaway', 2, 40], ['Safari — tea takeaway', 1, 10]]);
+    assert.equal(sale.total, 1000, 'takeaway charges are on the bill');
+    // Charges changed in Settings apply to the next order.
+    await owner.patch('/restaurant/safari', { food: 2500, tea: 1000 });
+    assert.equal((await owner.get('/restaurant/safari')).food.price_slsh, 2500);
+    assert.equal((await owner.call('PATCH', '/restaurant/safari', { food: 'abc' })).status, 400);
+    // Cancelling an open order: nothing is sold; cancelling a paid sale: it leaves the sales and the money.
+    const before = (await owner.get(`/tracking/profit?business=restaurant&from=${today}&to=${today}`)).totals.revenue;
+    const o2 = await owner.post('/restaurant/orders', { items: [{ product: tea, qty: 3 }] });
+    await owner.post(`/restaurant/orders/${o2.id}/cancel`, { reason: 'Customer left' });
+    assert.ok(!(await owner.get('/restaurant/orders')).some((o) => o.id === o2.id));
+    assert.equal((await owner.call('POST', `/restaurant/orders/${o2.id}/pay`, { date: today, payments: [{ method: 'cash', amount: 150 }] })).status, 409, 'a cancelled order cannot be paid');
+    await owner.post(`/sales/${paid.id}/void`, { reason: 'Wrong order' });
+    const after = (await owner.get(`/tracking/profit?business=restaurant&from=${today}&to=${today}`)).totals.revenue;
+    assert.equal(after, before - 1000, 'the cancelled sale no longer counts');
+    assert.equal((await owner.get(`/sales/${paid.id}`)).status, 'voided');
+    // No rate: takeaway in Shillings cannot be charged.
+    const rc = client(); await rc.post('/auth/login', { username: 'cashier1', password: 'till-pass-7' });
+    assert.ok((await rc.get('/restaurant/safari')).food.id, 'sales staff see the charges');
+  });
+
+  await step('cost prices keep every digit typed (no cutting to 2 decimals)', async () => {
+    const id = (await owner.post('/products', { business: 'store', name: 'Precise cost', kind: 'item', salePrice: 50, openingQty: 1000, openingCost: 31.676836383 })).id;
+    let p = (await owner.get('/products?business=store')).find((x) => x.id === id);
+    assert.equal(p.avg_cost, 31.676836383, 'kept exactly');
+    assert.equal(p.stock_value, Math.round(1000 * 31.676836383), 'stock value from the precise cost');
+    await owner.patch(`/products/${id}`, { costPrice: 29.123456789 });
+    p = (await owner.get('/products?business=store')).find((x) => x.id === id);
+    assert.equal(p.avg_cost, 29.123456789);
+    const s = await owner.post('/sales', { business: 'store', items: [{ product: id, qty: 3 }], payments: [{ method: 'cash', amount: 150 }] });
+    assert.equal((await owner.get(`/sales/${s.id}`)).items[0].unit_cost, 29.123456789, 'the sale counts the precise cost');
+    const bulk = await owner.post('/products/bulk', { business: 'store', rows: [{ row: 1, name: 'Bulk precise', cost: 0.5432109876 * 100, price: 100, qty: 10 }] });
+    assert.equal((await owner.get('/products?business=store')).find((x) => x.id === bulk.ids[0]).avg_cost, 54.32109876);
   });
 
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {

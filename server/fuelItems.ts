@@ -22,7 +22,7 @@ function costPrice(v: unknown, name = 'Cost price') {
   if (v === undefined || v === null || v === '') return 0;
   const n = Number(v);
   if (!Number.isFinite(n) || n < 0 || n > 1e11) throw bad(`${name} must be a number of cents, 0 or more`);
-  return Math.round(n * 1000) / 1000;
+  return Math.round(n * 1e9) / 1e9;   // as precise as typed (fractions of a cent)
 }
 
 export async function listItems(ctx: Ctx) {
@@ -133,7 +133,7 @@ export async function changeStock(ctx: Ctx) {
     // New average cost (as a shop does): what is in stock and what came in, together.
     const before = Math.max(it.stock_qty, 0);
     const avg = before + q > 0.0005 ? (before * it.cost_price + total) / (before + q) : unitCost;
-    tx.run('UPDATE fuel_items SET stock_qty = ROUND(stock_qty + ?, 3), cost_price = ? WHERE id = ?', q, Math.round(avg * 1e6) / 1e6, it.id);
+    tx.run('UPDATE fuel_items SET stock_qty = ROUND(stock_qty + ?, 3), cost_price = ? WHERE id = ?', q, Math.round(avg * 1e9) / 1e9, it.id);
     tx.run(`INSERT INTO fuel_stock_log (id, item_id, entry_date, type, qty, unit_cost, value, reason, supplier_id, method_id, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       logId, it.id, date, 'received', q, unitCost, total, note, supplier?.id ?? null, method, ctx.user.id, nowIso());
     tx.journal({ business: B, date, type: 'fuel_stock_in', refType: 'fuel_stock', refId: logId, amount: total,

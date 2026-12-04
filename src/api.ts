@@ -36,6 +36,10 @@ const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' 
 export const money = (c: number | null | undefined) => usd.format((c ?? 0) / 100 || 0);
 export const toCents = (v: string | number) => Math.round(Number(String(v).replace(/,/g, '')) * 100) || 0;
 export const fromCents = (c: number) => (c / 100).toFixed(2);
+// Cost prices keep every digit typed ($0.31676836383 -> 31.676836383 cents); selling prices stay in whole cents.
+export const toCostCents = (v: string | number) => { const n = Number(String(v).replace(/,/g, '')); return Number.isFinite(n) && n > 0 ? Math.round(n * 100 * 1e9) / 1e9 : 0; };
+/** A cost in cents back to dollars for a box, with all its digits (at least 2): 31.676836383 -> "0.31676836383". */
+export const costText = (c: number) => { const t = Number(((c ?? 0) / 100).toFixed(11)).toString(); return /\.\d\d/.test(t) ? t : Number(t).toFixed(2); };
 // Somaliland Shillings: whole numbers, their own currency (never converted to or added with dollars).
 export const slsh = (n: number | null | undefined) => `${Math.round(n ?? 0).toLocaleString('en-US')} SLSH`;
 export const toShillings = (v: string | number) => Math.round(Number(String(v).replace(/[,\s]/g, ''))) || 0;

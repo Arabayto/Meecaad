@@ -189,6 +189,22 @@ export async function rateOf(db: D1Database, business: string, date: string) {
   return r?.rate ?? null;
 }
 
+/**
+ * A cost price in US cents, kept as precise as it was typed (fractions of a cent allowed:
+ * $0.31676836383 → 31.676836383). Selling prices stay in whole cents; costs must not lose digits.
+ */
+export function costCents(v: unknown, name = 'Cost price'): number {
+  if (v === undefined || v === null || v === '') return 0;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0 || n > 1e12) throw bad(`${name} must be a number, 0 or more`);
+  return Math.round(n * 1e9) / 1e9;
+}
+
+/** A menu item's price in US cents: from its Shilling price at the rate when it has one, else its dollar price. */
+export function menuPriceCents(p: { price_slsh?: number | null; sale_price: number }, rate: number | null): number {
+  return p.price_slsh && p.price_slsh > 0 && rate ? Math.round((p.price_slsh / rate) * 100) : p.sale_price;
+}
+
 /** What a customer owes in Shillings to one business (never converted to dollars). */
 export async function slshOwed(db: D1Database, business: string, customer: string) {
   const r = await first<{ v: number }>(db, `SELECT COALESCE(SUM(CASE kind WHEN 'debt' THEN amount ELSE -amount END), 0) AS v FROM slsh_entries

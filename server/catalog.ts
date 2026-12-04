@@ -2,7 +2,7 @@
 
 import {
   HttpError, Tx, all, bad, bizScope, bool, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, placeholders, qty, requireBiz, round3, str,
-  assertDayOpen, today, shillings, slshOwed, BUSINESSES, type Ctx, type Perm,
+  assertDayOpen, today, shillings, slshOwed, rateOf, costCents, BUSINESSES, type Ctx, type Perm,
 } from './lib';
 import { addManualDebt, addSlshDebt } from './ops';
 
@@ -39,6 +39,13 @@ export function weightConfig(w: any): WeightConfig | null | undefined {
  * The half-pack and whole-pack prices (cents, or null when not sold that way). Each is set on its own —
  * never worked out from another. Needs the product sold by weight, and a pack size for half / whole.
  */
+/** A menu price in whole Shillings (0 = none). */
+function slshPrice(v: unknown): number {
+  const n = Number(String(v).replace(/[,\s]/g, ''));
+  if (!(Number.isInteger(n) && n >= 0 && n <= 1e10)) throw bad('Price in Shillings: whole Shillings, e.g. 5,000');
+  return n;
+}
+
 /**
  * Sold as one item: retail (salePrice, one piece), an offer (offerPrice for offerQty pieces, e.g. 6 for $5) and
  * wholesale (packPrice for packQty pieces, e.g. a carton of 24). Each price set on its own; at least one.
@@ -142,8 +149,8 @@ export async function createProduct(ctx: Ctx) {
     : qty(b.openingQty ?? 0, 'Opening quantity', { min: 0 });
   // The cost price is kept even with nothing in stock yet (purchases then average from it).
   const openingCost = kind === 'fuel' || !track ? 0 : byPack
-    ? Number(cents(b.packCost ?? 0, 'Cost of one pack')) / w!.pack_units!
-    : Number(cents(b.openingCost ?? 0, 'Cost price'));
+    ? costCents(b.packCost ?? 0, 'Cost of one pack') / w!.pack_units!
+    : costCents(b.openingCost ?? 0, 'Cost price');
   const name = str(b.name, 'Name', { required: true, max: 120 })!;
   const category = kind === 'fuel' ? '' : await registeredCategory(ctx, business, b.category);
   // Wholesale: sold in whole units only (haaf, sack, kartoon) — so never by weight.
@@ -163,6 +170,12 @@ export async function createProduct(ctx: Ctx) {
   const expiry = kind === 'item' ? expiryDate(b.expiryDate) : null;
   if (expiry) tx.run('UPDATE products SET expiry_date = ? WHERE id = ?', expiry, id);
   if (wholesale) tx.run('UPDATE products SET wholesale = 1 WHERE id = ?', id);
+  // Restaurant: the price in Shillings (primary); the dollar price follows it at today's rate.
+  if (kind === 'menu' && b.priceSlsh !== undefined && b.priceSlsh !== null && b.priceSlsh !== '') {
+    const ps = slshPrice(b.priceSlsh);
+    const rate = await rateOf(ctx.db, business, today());
+    tx.run('UPDATE products SET price_slsh = ?, sale_price = CASE WHEN ? > 0 THEN ? ELSE sale_price END WHERE id = ?', ps || null, rate && ps ? 1 : 0, rate && ps ? Math.round((ps / rate) * 100) : 0, id);
+  }
   if (kind === 'item' && bool(b.multiPrice) && bool(b.pieces) && !w) {
     // Sold as one item (soap, oil…): a retail price and a wholesale price, each per piece.
     const pr = piecePrices(b, Number(cents(b.salePrice ?? 0, 'Retail price')));
@@ -228,7 +241,7 @@ export async function bulkCreateProducts(ctx: Ctx) {
     seen.add(key);
     return {
       id: newId(), name, category: str(r.category, `${at}: category`, { max: 60 }) ?? '',   // checked against the registered list below
-      cost: Number(cents(r.cost ?? 0, `${at}: cost price`)), price: cents(r.price ?? 0, `${at}: selling price`),
+      cost: costCents(r.cost ?? 0, `${at}: cost price`), price: cents(r.price ?? 0, `${at}: selling price`),
       qty: qty(r.qty ?? 0, `${at}: quantity`, { min: 0 }), expiry: expiryDate(r.expiry, `${at}: expiry date`),
     };
   });
@@ -429,6 +442,12 @@ export async function updateProduct(ctx: Ctx) {
     }
     tx.run('UPDATE products SET unit = ?, unit_grams = ?, pack_name = ?, pack_units = ?, quick_qty = ? WHERE id = ?', w.unit, w.unit_grams, w.pack_name, w.pack_units, w.quick_qty, p.id);
   }
+  if (p.kind === 'menu' && b.priceSlsh !== undefined) {
+    const ps = b.priceSlsh === null || b.priceSlsh === '' ? null : slshPrice(b.priceSlsh);
+    const rate = ps ? await rateOf(ctx.db, p.business_id, today()) : null;
+    tx.run('UPDATE products SET price_slsh = ? WHERE id = ?', ps || null, p.id);
+    if (ps && rate) tx.run('UPDATE products SET sale_price = ? WHERE id = ?', Math.round((ps / rate) * 100), p.id);
+  }
   // Several prices (retail, half pack, whole pack): only those filled in are sold.
   if (p.kind === 'item' && (b.multiPrice !== undefined || w === null)) {
     if (bool(b.multiPrice) && bool(b.pieces)) {
@@ -457,7 +476,7 @@ export async function updateProduct(ctx: Ctx) {
     if (b.stockIs !== undefined || b.stockBack !== undefined) throw bad('Change the cost price on its own (not while changing how it is sold)');
     // Given per pack (cost of one sack) for products with a pack, else per selling unit.
     const perPack = b.costPer === 'pack' && p.unit_grams > 0 && p.pack_units > 0;
-    const cost = Number(cents(b.costPrice, 'Cost price')) / (perPack ? p.pack_units : 1);
+    const cost = costCents(b.costPrice, 'Cost price') / (perPack ? p.pack_units : 1);
     if (Math.abs(cost - p.avg_cost) > 0.0001) {
       const date = today();
       const revalue = Math.round(Math.max(p.stock_qty, 0) * cost) - Math.round(Math.max(p.stock_qty, 0) * p.avg_cost);
@@ -819,7 +838,7 @@ export async function createTank(ctx: Ctx) {
   tx.run('INSERT INTO fuel_tanks (id, business_id, product_id, name, capacity, created_at) VALUES (?,?,?,?,?,?)',
     id, 'fuel', p.id, name, qty(b.capacity ?? 0, 'Capacity', { min: 0 }), nowIso());
   if (opening > 0) {
-    const unitCost = Number(cents(b.openingCost, 'Cost per litre'));
+    const unitCost = costCents(b.openingCost, 'Cost per litre');
     // New average cost across all tanks of this fuel.
     const avg = p.stock_qty > 0 ? (p.stock_qty * p.avg_cost + opening * unitCost) / (p.stock_qty + opening) : unitCost;
     const value = Math.round(opening * unitCost);

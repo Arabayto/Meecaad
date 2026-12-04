@@ -2,7 +2,7 @@
 // Every endpoint here is fixed to the restaurant business.
 
 import { prepareSale } from './ops';
-import { HttpError, Tx, all, bad, bool, first, idemKey, newId, nowIso, placeholders, qty, requireBiz, str, today, type Ctx } from './lib';
+import { HttpError, Tx, all, bad, bool, first, idemKey, menuPriceCents, newId, nowIso, placeholders, qty, rateOf, requireBiz, str, today, type Ctx } from './lib';
 
 const R = 'restaurant';
 
@@ -75,11 +75,14 @@ export async function listOrders(ctx: Ctx) {
   const orders = await all<any>(ctx.db, `SELECT o.*, t.name AS table_name, u.full_name AS created_by_name FROM open_orders o
     LEFT JOIN restaurant_tables t ON t.id = o.table_id JOIN users u ON u.id = o.created_by
     WHERE o.business_id = 'restaurant' AND o.status = 'open' ORDER BY o.created_at`);
-  const items = orders.length ? await all<any>(ctx.db, `SELECT i.*, p.name, p.sale_price FROM open_order_items i JOIN products p ON p.id = i.product_id
+  const items = orders.length ? await all<any>(ctx.db, `SELECT i.*, p.name, p.sale_price, p.price_slsh, p.sku FROM open_order_items i JOIN products p ON p.id = i.product_id
     WHERE i.order_id IN (${placeholders(orders)}) ORDER BY i.rowid`, ...orders.map((o) => o.id)) : [];
+  const rate = await rateOf(ctx.db, R, today());
+  for (const i of items) i.sale_price = menuPriceCents(i, rate);
   for (const o of orders) {
     o.items = items.filter((i) => i.order_id === o.id);
     o.total = o.items.reduce((s: number, i: any) => s + Math.round(i.qty * i.sale_price), 0);
+    o.total_slsh = o.items.every((i: any) => i.price_slsh > 0) ? o.items.reduce((s: number, i: any) => s + Math.round(i.qty * i.price_slsh), 0) : null;
   }
   return orders;
 }
@@ -174,4 +177,47 @@ export async function payOrder(ctx: Ctx) {
     if (String(e?.message).includes('already exists')) throw new HttpError(409, 'This order is already paid');
     throw e;
   }
+}
+
+// ── Takeaway (Safari) ─────────────────────────────────────────────
+// Two charges in Shillings: a food box and a tea cup, each its own line on the sale (so the
+// bill, the books and the reports show them). Kept as menu products hidden from the menu.
+const SAFARI = [
+  { sku: 'SAFARI_FOOD', name: 'Safari — food takeaway', slsh: 2000 },
+  { sku: 'SAFARI_TEA', name: 'Safari — tea takeaway', slsh: 1000 },
+] as const;
+
+/** GET /restaurant/safari — the two takeaway charges (made on first use). */
+export async function safari(ctx: Ctx) {
+  requireBiz(ctx, R, 'sell');
+  let rows = await all<any>(ctx.db, `SELECT id, sku, name, price_slsh, sale_price FROM products WHERE business_id = ? AND sku IN ('SAFARI_FOOD', 'SAFARI_TEA') AND deleted_at IS NULL`, R);
+  const missing = SAFARI.filter((x) => !rows.some((r) => r.sku === x.sku));
+  if (missing.length) {
+    const rate = await rateOf(ctx.db, R, today());
+    const tx = new Tx(ctx.db, ctx.user);
+    for (const x of missing) {
+      tx.run(`INSERT INTO products (id, business_id, name, category, kind, unit, sku, sale_price, avg_cost, track_stock, reorder_level, price_slsh, created_at, created_by)
+              VALUES (?,?,?,'','menu','each',?,?,0,0,0,?,?,?)`, newId(), R, x.name, x.sku, rate ? Math.round((x.slsh / rate) * 100) : 0, x.slsh, nowIso(), ctx.user.id);
+    }
+    await tx.commit(null, {});
+    rows = await all<any>(ctx.db, `SELECT id, sku, name, price_slsh, sale_price FROM products WHERE business_id = ? AND sku IN ('SAFARI_FOOD', 'SAFARI_TEA') AND deleted_at IS NULL`, R);
+  }
+  const rate = await rateOf(ctx.db, R, today());
+  const pick = (sku: string) => { const r = rows.find((x) => x.sku === sku); return r ? { ...r, sale_price: menuPriceCents(r, rate) } : null; };
+  return { food: pick('SAFARI_FOOD'), tea: pick('SAFARI_TEA'), rate };
+}
+
+/** PATCH /restaurant/safari { food, tea } — the takeaway charges in whole Shillings. */
+export async function setSafari(ctx: Ctx) {
+  requireBiz(ctx, R, 'catalog');
+  await safari(ctx);
+  const tx = new Tx(ctx.db, ctx.user);
+  for (const [k, sku] of [['food', 'SAFARI_FOOD'], ['tea', 'SAFARI_TEA']] as const) {
+    if (ctx.body[k] === undefined) continue;
+    const v = Number(String(ctx.body[k]).replace(/,/g, ''));
+    if (!(Number.isInteger(v) && v >= 0 && v <= 1e9)) throw bad('Takeaway charge: whole Shillings, e.g. 2,000');
+    tx.run('UPDATE products SET price_slsh = ? WHERE business_id = ? AND sku = ?', v, R, sku);
+  }
+  tx.audit('update', 'safari', 'safari', R, ctx.body);
+  return tx.commit(null, { ok: true });
 }

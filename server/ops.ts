@@ -4,7 +4,7 @@
 
 import {
   HttpError, Tx, all, assertDayOpen, bad, bizScope, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, paymentMethod, placeholders,
-  partyIn, qty, requireBiz, round3, shillings, slshOwed, str, today, type Ctx, type Line,
+  partyIn, qty, rateOf, menuPriceCents, requireBiz, round3, shillings, slshOwed, str, today, type Ctx, type Line,
 } from './lib';
 import { assertShiftCurrent } from './shifts';
 
@@ -74,6 +74,10 @@ export async function prepareSale(ctx: Ctx, b: any) {
   if (!items.length) throw bad('Add at least one item');
   const products = await all<any>(ctx.db, `SELECT * FROM products WHERE business_id = ? AND active = 1 AND kind IN ('menu', 'item') AND id IN (${placeholders(items)})`,
     business, ...items.map((i: any) => String(i.product)));
+  // Restaurant: Shilling prices are turned into dollars at that day's rate.
+  const rate = business === 'restaurant' && products.some((p) => p.price_slsh > 0) ? await rateOf(ctx.db, business, date) : null;
+  if (products.some((p) => String(p.sku ?? '').startsWith('SAFARI_')) && !rate) throw bad('Set the restaurant exchange rate (Settings) to charge takeaway (Safari) in Shillings');
+  for (const p of products) if (business === 'restaurant') p.sale_price = menuPriceCents(p, rate);
   const lines = items.map((i: any) => {
     const p = products.find((x) => x.id === String(i.product));
     if (!p) throw bad('One of the items is not available for sale');

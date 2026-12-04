@@ -390,3 +390,11 @@
 /* Tablets: drop a column that can wait (shown under another one instead). */
 .show-tab { display: none; }
 @media (max-width: 1199px) { .hide-tab { display: none !important; } .show-tab { display: block; } }
+
+/* Restaurant: Shillings first, dollars underneath; takeaway (Safari) box. */
+.menu-tile .price-usd { display: block; font-size: 12px; color: var(--text-muted); font-weight: 600; }
+.cart-total__amt { display: inline-flex; flex-direction: column; align-items: flex-end; }
+.cart-total__amt small { font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.rpos-safari { border: 1px dashed var(--border); border-radius: 12px; padding: 10px 12px; }
+.rpos-safari.on { border-style: solid; border-color: var(--primary); background: var(--primary-lighter, #f3faf3); }
+.rpos-safari__rows { margin-top: 6px; }
