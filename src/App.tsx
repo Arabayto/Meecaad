@@ -7,6 +7,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { RestaurantPOS } from './pages/RestaurantPage';
 import { ProfitTrackingPage } from './pages/ProfitTracking';
 import { XisaabPage } from './pages/XisaabPage';
+import { FinancePage } from './pages/FinancePage';
 import { StoreSalesPage } from './pages/StoreSalesPage';
 import { RestaurantDashboard, RestaurantReports } from './pages/RestaurantReports';
 import { ClosingsPage, ShiftPage } from './pages/ShiftPage';
@@ -101,6 +102,7 @@ function PortalPage() {
     reports: [['reports'], <RestaurantReports />],
     profit: [['reports'], <ProfitTrackingPage />],
     xisaab: [['reports'], <XisaabPage />],
+    finance: [['reports'], <FinancePage />],
     shift: [['sell'], <ShiftPage />],
     users: [['team'], <UsersPage />],
     closings: [['reports'], <ClosingsPage />],
@@ -117,6 +119,7 @@ function PortalPage() {
     reports: [['reports'], <FuelReports />],
     profit: [['reports'], <ProfitTrackingPage />],
     xisaab: [['reports'], <XisaabPage />],
+    finance: [['reports'], <FinancePage />],
     settings: [['catalog'], <FuelSettings />],
   } : {
     // Sales — the pharmacy's page: figures, filters, records and a New Sale window.

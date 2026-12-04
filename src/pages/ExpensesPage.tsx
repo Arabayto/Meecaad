@@ -1,137 +1,138 @@
 import { Fragment, useState } from 'react';
-import { ListChecks, Plus, ShoppingBag, Trash2 } from 'lucide-react';
+import { Check, ListChecks, ShoppingBag } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { ExpenseCategories } from '../components/ExpenseCategories';
 import { get, money, post, toCents } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { StatusBadge } from '../components/StatusBadge';
-import { DateRange, ErrorBox, Money, MoneyInput, PageHeader, PartySelect, ReasonModal, fmtTime, addDays, useFilters, useLoad, useSubmit } from '../components/ui';
+import { DateRange, ErrorBox, Field, Money, MoneyInput, PageHeader, PartySelect, ReasonModal, fmtTime, useLoad, useSubmit } from '../components/ui';
 
-interface Row { category: string; description: string; amount: string; method: string; supplier: string }
+const sl = (n: number) => `${Math.round(n).toLocaleString('en-US')} SLSH`;
 
-const CATEGORIES = ['Salaries', 'Rent', 'Electricity', 'Water', 'Generator fuel', 'Transport', 'Repairs', 'Gas / cooking fuel', 'Cleaning', 'Phone & internet', 'Taxes & licences', 'Other'];
-
+/**
+ * Expenses, kept simple (every business): tap the category, type the amount, tap how it was paid, Save.
+ * The restaurant types amounts in Shillings (its main currency; dollars underneath). Below: what was spent
+ * in the period by category, and the list (an admin can cancel a wrong one).
+ */
 export function ExpensesPage() {
-  const { business, businessName, today, can, activeMethods, user } = useAuth();
+  const { business, businessName, today, can, activeMethods } = useAuth();
   const [from, setFrom] = useState(today.slice(0, 8) + '01');
   const [to, setTo] = useState(today);
   const list = useLoad(() => get('/expenses', { business, from, to }), [business, from, to]);
-  // The restaurant records expenses when they are paid (it has no suppliers).
-  const owedAllowed = business !== 'restaurant';
-  const suppliers = useLoad(() => (owedAllowed ? get('/suppliers', { business }) : Promise.resolve([])), [business]);
-  // Categories registered in advance (Settings): when the business has a list, it is a dropdown.
   const cats = useLoad(() => get('/expense-categories', { business }), [business]);
   const listed: string[] = (cats.data ?? []).filter((c: any) => c.active).map((c: any) => c.name);
-  // Several expenses at once: one row each; empty rows are ignored; all are saved together.
-  const blank = (method = 'cash'): Row => ({ category: '', description: '', amount: '', method, supplier: '' });
-  const [lines, setLines] = useState<Row[]>([blank(), blank()]);
+  // Restaurant: Shillings first (when its exchange rate is set).
+  const rates = useLoad(() => (business === 'restaurant' ? get('/rates', { business }) : Promise.resolve(null)), [business]);
+  const rate: number | null = business === 'restaurant' ? rates.data?.current?.rate ?? null : null;
+  const owedAllowed = business !== 'restaurant';   // store / fuel: a bill not paid yet can be owed to a supplier
+  const suppliers = useLoad(() => (owedAllowed ? get('/suppliers', { business }) : Promise.resolve([])), [business]);
+
+  const [category, setCategory] = useState('');
+  const [amount, setAmount] = useState('');
+  const [method, setMethod] = useState(activeMethods[0]?.id ?? 'cash');
+  const [note, setNote] = useState('');
   const [date, setDate] = useState(today);
+  const [changeDate, setChangeDate] = useState(false);
+  const [owed, setOwed] = useState(false);
+  const [supplier, setSupplier] = useState('');
   const [voiding, setVoiding] = useState<any>(null);
   const [managing, setManaging] = useState(false);
+  const [search, setSearch] = useState('');
   const { run, busy } = useSubmit();
-  const setLine = (i: number, patch: Partial<Row>) => setLines((l) => l.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const filled = lines.filter((r) => r.category.trim() || r.amount);
-  const problem = filled.find((r) => !r.category.trim() || toCents(r.amount) <= 0 || (r.method === 'unpaid' && !r.supplier));
-  const newTotal = filled.reduce((s, r) => s + toCents(r.amount), 0);
 
+  const cents = rate ? Math.round(((Number(amount.replace(/,/g, '')) || 0) / rate) * 100) : toCents(amount);
+  const missing = !category ? 'Choose the category' : !(cents > 0) ? 'Type the amount' : owed && !supplier ? 'Choose who it is owed to' : '';
   const save = async () => {
     const r = await run((key) => post('/expenses/batch', {
       business, date,
-      items: filled.map((x) => ({
-        category: x.category, description: x.description, amount: toCents(x.amount),
-        method: x.method === 'unpaid' ? undefined : x.method, supplier: x.method === 'unpaid' ? x.supplier : undefined,
-      })),
-    }, key), filled.length === 1 ? 'Expense saved' : `${filled.length} expenses saved`);
-    if (r) { setLines([blank(lines[0]?.method), blank(lines[0]?.method)]); list.reload(); }
+      items: [{ category, description: note, amount: cents, method: owed ? undefined : method, supplier: owed ? supplier : undefined }],
+    }, key), 'Expense saved');
+    if (r) { setAmount(''); setNote(''); setCategory(''); setOwed(false); setSupplier(''); list.reload(); }
   };
 
-  const filter = useFilters<any>(list.data ?? [], [
-    { key: 'by', label: 'Recorded by', get: (e) => e.created_by_name },
-    { key: 'cat', label: 'Category', get: (e) => e.category },
-    { key: 'method', label: 'Paid with', get: (e) => e.method_name ?? 'Owed' },
-    { key: 'status', label: 'Status', get: (e) => (e.status === 'voided' ? 'Cancelled' : 'Recorded') },
-  ], (e) => `${e.category} ${e.description ?? ''} ${e.created_by_name} ${e.supplier_name ?? ''}`, 'Search category, details, person');
-  const rows = filter.shown.filter((e: any) => e.status === 'completed');
-  const byCat = Object.entries(rows.reduce((acc: Record<string, number>, e: any) => ({ ...acc, [e.category]: (acc[e.category] ?? 0) + e.amount }), {}))
+  const all = list.data ?? [];
+  const recorded = all.filter((e: any) => e.status === 'completed');
+  const total = recorded.reduce((s: number, e: any) => s + e.amount, 0);
+  const byCat = Object.entries(recorded.reduce((acc: Record<string, number>, e: any) => ({ ...acc, [e.category]: (acc[e.category] ?? 0) + e.amount }), {}))
     .sort((a, b) => (b[1] as number) - (a[1] as number));
-  const total = rows.reduce((s: number, e: any) => s + e.amount, 0);
+  const shown = all.filter((e: any) => !search || `${e.category} ${e.description ?? ''} ${e.created_by_name}`.toLowerCase().includes(search.toLowerCase()));
+  const show = (c: number) => (rate ? <>{sl((c / 100) * rate)}<div className="small muted">{money(c)}</div></> : <Money c={c} />);
 
   return (
     <div className="module-page">
-      <PageHeader icon={<ShoppingBag size={22} />} title={`Expenses — ${businessName(business)}`} subtitle="Running costs of the business (not stock for sale)"
+      <PageHeader icon={<ShoppingBag size={22} />} title={`Expenses — ${businessName(business)}`} subtitle="Running costs: rent, salaries, bills … (stock for sale goes in Purchases)"
         actions={can('catalog') && <button type="button" className="btn btn-secondary" onClick={() => setManaging(true)}><ListChecks size={16} /> Categories</button>} />
-      <div className="panel">
-        <div className="panel__header">
-          <div><p>New · recorded by <strong>{user?.full_name}</strong></p><h2>Record expenses</h2></div>
-          <input type="date" className="form-input date-input" value={date} max={today} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
+
+      {/* Add an expense */}
+      <div className="panel form-stack exp-new">
+        <div className="panel__header"><div><p>{date === today ? 'Today' : date}</p><h2>Add an expense</h2></div>
+          {!changeDate ? <button type="button" className="btn btn-ghost btn-sm" onClick={() => setChangeDate(true)}>Another day?</button>
+            : <input type="date" className="form-input date-input" value={date} max={today} onChange={(e) => setDate(e.target.value || today)} aria-label="Date" />}
         </div>
-        <datalist id="expense-categories">{CATEGORIES.map((c) => <option key={c} value={c} />)}</datalist>
-        {listed.length > 0 && <p className="small muted" style={{ margin: '0 0 8px' }}>Choose the category from the list.{can('catalog') ? ' Add or change categories with the Categories button.' : ' Ask the manager if a category is missing.'}</p>}
-        <div className="table-wrap lines-table">
-          <table>
-            <thead><tr><th>Category</th><th>Details (optional)</th><th>Amount</th><th>Paid with</th><th></th></tr></thead>
-            <tbody>
-              {lines.map((r, i) => (
-                <tr key={i}>
-                  <td>{listed.length
-                    ? <select className="form-select" value={r.category} onChange={(e) => setLine(i, { category: e.target.value })} aria-label="Category">
-                        <option value="">Choose…</option>{listed.map((c) => <option key={c} value={c}>{c}</option>)}</select>
-                    : <input className="form-input" list="expense-categories" value={r.category} onChange={(e) => setLine(i, { category: e.target.value })} placeholder="Choose or type" />}</td>
-                  <td><input className="form-input" value={r.description} onChange={(e) => setLine(i, { description: e.target.value })} placeholder="e.g. salary – Ali" /></td>
-                  <td style={{ minWidth: 110 }}><MoneyInput value={r.amount} onChange={(v) => setLine(i, { amount: v })} /></td>
-                  <td style={{ minWidth: 150 }}>
-                    <select className="form-select" value={r.method} onChange={(e) => setLine(i, { method: e.target.value })}>
-                      {activeMethods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                      {owedAllowed && <option value="unpaid">Not paid yet (owed)</option>}
-                    </select>
-                    {r.method === 'unpaid' && <div style={{ marginTop: 6 }}><PartySelect kind="suppliers" value={r.supplier} onChange={(v) => setLine(i, { supplier: v })} items={suppliers.data ?? []} onCreated={suppliers.reload} placeholder="Owed to…" /></div>}
-                  </td>
-                  <td>{lines.length > 1 && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label="Remove row"><Trash2 size={14} /></button>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="row row--between" style={{ marginTop: 10 }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLines([...lines, blank(lines[lines.length - 1]?.method)])}><Plus size={14} /> Add row</button>
-          <div className="row">
-            {problem && <span className="small" style={{ color: '#b91c1c' }}>Each row needs a category and an amount{owedAllowed ? ' (and who it is owed to)' : ''}.</span>}
-            <strong>{money(newTotal)}</strong>
-            <button type="button" className="btn btn-primary" disabled={busy || !filled.length || Boolean(problem)} onClick={save}>
-              {filled.length > 1 ? `Save ${filled.length} expenses` : 'Save expense'}
-            </button>
+        <div>
+          <span className="form-field__label">Category</span>
+          <div className="exp-chips" role="radiogroup" aria-label="Category">
+            {listed.map((c) => <button key={c} type="button" role="radio" aria-checked={category === c} className={category === c ? 'on' : ''} onClick={() => setCategory(c)}>{c}</button>)}
+            {!listed.length && !cats.loading && <input className="form-input" style={{ maxWidth: 320 }} value={category} onChange={(e) => setCategory(e.target.value)} placeholder="e.g. Rent, Salaries (or add categories with the Categories button)" aria-label="Category" />}
           </div>
         </div>
-      </div>
-      <div className="panel">
-        <div className="panel__header"><div><p>{filter.active ? 'Filtered' : 'This period'}</p><h2>{money(total)} spent</h2></div></div>
-        <div className="kv" style={{ maxWidth: 480 }}>
-          {byCat.map(([c, v]) => <Fragment key={c}><span>{c}</span><span>{money(v as number)}</span></Fragment>)}
-          {!byCat.length && <span className="muted">No expenses yet.</span>}
+        <div className="form-row">
+          <Field label={rate ? 'Amount (SLSH)' : 'Amount'} hint={rate && cents > 0 ? `= ${money(cents)}` : undefined}>
+            {rate
+              ? <input className="form-input" inputMode="numeric" value={amount} placeholder="0" onChange={(e) => { const d = e.target.value.replace(/[^0-9]/g, ''); setAmount(d ? Number(d).toLocaleString('en-US') : ''); }} />
+              : <MoneyInput value={amount} onChange={setAmount} />}
+          </Field>
+          <Field label="Note (optional)"><input className="form-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. salary – Ali" /></Field>
+        </div>
+        {!owed && (
+          <div>
+            <span className="form-field__label">Paid with</span>
+            <div className="exp-chips" role="radiogroup" aria-label="Paid with">
+              {activeMethods.map((m) => <button key={m.id} type="button" role="radio" aria-checked={method === m.id} className={method === m.id ? 'on' : ''} onClick={() => setMethod(m.id)}>{m.name}</button>)}
+            </div>
+          </div>
+        )}
+        {owedAllowed && (
+          <label className="row small"><input type="checkbox" checked={owed} onChange={(e) => setOwed(e.target.checked)} /> Not paid yet (owed to a supplier)</label>
+        )}
+        {owed && <PartySelect kind="suppliers" value={supplier} onChange={setSupplier} items={suppliers.data ?? []} onCreated={suppliers.reload} placeholder="Owed to…" />}
+        <div className="row row--between">
+          <span className="small muted">{missing}</span>
+          <button type="button" className="btn btn-primary" disabled={busy || Boolean(missing)} onClick={save}><Check size={16} /> Save expense</button>
         </div>
       </div>
 
+      {/* What was spent */}
       <div className="panel">
-        <div className="panel__header"><div><p>History</p><h2>Expenses</h2></div><DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /></div>
+        <div className="panel__header"><div><p>{from} to {to}</p><h2>{rate ? sl((total / 100) * rate) : money(total)} spent{rate ? ` · ${money(total)}` : ''}</h2></div>
+          <DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /></div>
+        <div className="kv" style={{ maxWidth: 520 }}>
+          {byCat.map(([c, v]) => <Fragment key={c}><span>{c}</span><span>{rate ? `${sl(((v as number) / 100) * rate)} · ${money(v as number)}` : money(v as number)}</span></Fragment>)}
+          {!byCat.length && <span className="muted">No expenses in this period.</span>}
+        </div>
+      </div>
+
+      {/* The list */}
+      <div className="panel">
+        <div className="panel__header"><div><p>List</p><h2>Expenses</h2></div>
+          <input className="form-input" style={{ maxWidth: 260 }} placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
         <ErrorBox error={list.error} />
-        {filter.bar}
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Date</th><th>Category</th><th>Details</th><th className="num">Amount</th><th>Paid with</th><th>Status</th><th>Recorded by</th><th></th></tr></thead>
+            <thead><tr><th>Date</th><th>Category</th><th className="num">Amount</th><th>Paid with</th><th className="hide-tab">By</th><th></th></tr></thead>
             <tbody>
-              {filter.shown.map((e: any) => (
-                <tr key={e.id}>
+              {shown.map((e: any) => (
+                <tr key={e.id} style={{ opacity: e.status === 'voided' ? 0.55 : 1 }}>
                   <td className="small">{e.entry_date}<div className="muted">{fmtTime(e.created_at)}</div></td>
-                  <td>{e.category}</td>
-                  <td className="small">{e.description}</td>
-                  <td className="num"><Money c={e.amount} /></td>
-                  <td className="small">{e.method_name ?? `Owed to ${e.supplier_name}`}</td>
-                  <td>{e.status === 'voided' ? <><StatusBadge label="Cancelled" tone="red" /><div className="small muted">{e.void_reason}</div></> : <StatusBadge label="Recorded" tone="green" />}</td>
-                  <td className="small"><strong>{e.created_by_name}</strong></td>
-                  <td>{can('void') && e.status === 'completed' && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setVoiding(e)}>Cancel</button>}</td>
+                  <td><strong>{e.category}</strong>{e.description && <div className="small muted">{e.description}</div>}
+                    {e.status === 'voided' && <div><StatusBadge label="Cancelled" tone="red" /> <span className="small muted">{e.void_reason}</span></div>}</td>
+                  <td className="num">{show(e.amount)}</td>
+                  <td className="small">{e.method_name ?? `Owed to ${e.supplier_name}`}<div className="muted show-tab">{e.created_by_name}</div></td>
+                  <td className="small hide-tab">{e.created_by_name}</td>
+                  <td>{can('void') && e.status === 'completed' && <button type="button" className="btn btn-ghost btn-xs btn-danger-text" onClick={() => setVoiding(e)}>Cancel</button>}</td>
                 </tr>
               ))}
-              {!list.loading && !filter.shown.length && <tr><td colSpan={8} className="muted">{filter.active ? 'Nothing matches.' : 'Nothing in this period.'}</td></tr>}
+              {!list.loading && !shown.length && <tr><td colSpan={6} className="muted">{search ? 'Nothing matches.' : 'Nothing in this period.'}</td></tr>}
             </tbody>
           </table>
         </div>

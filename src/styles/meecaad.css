@@ -398,3 +398,8 @@
 .rpos-safari { border: 1px dashed var(--border); border-radius: 12px; padding: 10px 12px; }
 .rpos-safari.on { border-style: solid; border-color: var(--primary); background: var(--primary-lighter, #f3faf3); }
 .rpos-safari__rows { margin-top: 6px; }
+
+/* Expenses: tap the category and how it was paid. */
+.exp-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.exp-chips button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 999px; background: #fff; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; }
+.exp-chips button.on { border-color: var(--primary); background: var(--primary); color: #fff; }

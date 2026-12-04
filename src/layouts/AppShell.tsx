@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3, BookOpen, ClipboardCheck, Coffee, FileClock, Fuel, Gauge, Home, LogOut, Menu, PackageSearch, Receipt,
-  Settings, ShoppingBag, ShoppingCart, Store, TrendingUp, Truck, UserCheck, Users, Wallet, X, Calculator,
+  Settings, ShoppingBag, ShoppingCart, Store, TrendingUp, Truck, UserCheck, Users, Wallet, X, Calculator, Landmark,
 } from 'lucide-react';
 import { useAuth, PORTALS, ROLE_LABELS, type Perm, type PortalId } from '../contexts/AuthContext';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -20,12 +20,11 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     { label: 'Menu', path: '/menu', icon: Coffee, perms: ['catalog'] },
     { label: 'Expenses', path: '/expenses', icon: ShoppingBag, perms: ['expense'] },
     { label: 'Customers & Debts', path: '/customers', icon: UserCheck, perms: ['sell', 'reports'] },
-    { label: 'Closings', path: '/closings', icon: ClipboardCheck, perms: ['reports'] },
-    { label: 'Xisaab Xidh', path: '/xisaab', icon: Calculator, perms: ['reports'] },
-    { label: 'Profit Tracking', path: '/profit', icon: TrendingUp, perms: ['reports'] },
+    // Finance: today's money (Xisaab Xidh), profit, shift closings and all transactions, one tab each.
+    { label: 'Finance', path: '/finance', icon: Landmark, perms: ['reports'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['reports'] },
     { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['team'] },   // Super Admin; Branch Admin: its sales team
-    { label: 'Settings', path: '/settings', icon: Settings, perms: ['catalog'] },   // exchange rate
+    { label: 'Settings', path: '/settings', icon: Settings, perms: ['catalog'] },   // exchange rate, takeaway charges
   ],
   store: [
     { label: 'Dashboard', path: '/', icon: Home, perms: ['reports'] },
@@ -50,8 +49,7 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     { label: 'Expenses', path: '/expenses', icon: ShoppingBag, perms: ['expense'] },
     { label: 'Credit Customers', path: '/customers', icon: UserCheck, perms: ['fuel', 'reports'] },
     { label: 'Suppliers', path: '/suppliers', icon: Truck, perms: ['purchase', 'stock'] },
-    { label: 'Xisaab Xidh', path: '/xisaab', icon: Calculator, perms: ['reports'] },
-    { label: 'Profit Tracking', path: '/profit', icon: TrendingUp, perms: ['reports'] },
+    { label: 'Finance', path: '/finance', icon: Landmark, perms: ['reports'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['reports'] },
     { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['team'] },   // Super Admin; Branch Admin: its sales team
     { label: 'Settings', path: '/settings', icon: Settings, perms: ['catalog'] },
