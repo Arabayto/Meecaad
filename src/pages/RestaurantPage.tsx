@@ -34,16 +34,12 @@ const orderTitle = (o: any) => `#${o.number ?? '—'}${o.table_name ? ` · ${o.t
 
 // ── The till ────────────────────────────────────────────────────
 type Lines = Record<string, number>;
-interface Draft { lines: Lines; table: string; label: string; note: string; takeaway?: boolean }
-const emptyDraft = (): Draft => ({ lines: {}, table: '', label: '', note: '', takeaway: false });
+interface Draft { lines: Lines; table: string; label: string; note: string }
+const emptyDraft = (): Draft => ({ lines: {}, table: '', label: '', note: '' });
 
 // Shillings are the restaurant's main currency: prices show in SLSH first, dollars underneath.
 const sl = (n: number | null | undefined) => `${Math.round(n ?? 0).toLocaleString('en-US')} SLSH`;
 const isSafari = (p: any) => String(p?.sku ?? '').startsWith('SAFARI_');
-/** Tea and coffee get the tea takeaway charge; food the food charge; other drinks none (can be changed). */
-const isTea = (p: any) => /\btea\b|shaah|qaxwo|coffee|caano|cadays/i.test(`${p.category ?? ''} ${p.name ?? ''}`);
-const isDrink = (p: any) => /juice|cabitaan|soda|cola|fanta|sprite|pepsi|mirinda|water|biyo|drink|red bull|liin|avocado|saytuun|cambe|babaay|moos|isku dar/i.test(`${p.category ?? ''} ${p.name ?? ''}`);
-const isFood = (p: any) => !isTea(p) && !isDrink(p) && !isSafari(p);
 const DRAFT = 'mc_restaurant_draft';
 function loadDraft(): Draft {
   try {
@@ -134,33 +130,26 @@ export function RestaurantPOS() {
     const qty = Math.max(0, Math.round(((lines[id] ?? 0) + d) * 1000) / 1000);
     return lines[id] > 0 ? { ...lines, [id]: qty } : { [id]: qty, ...Object.fromEntries(Object.entries(lines).filter(([k]) => k !== id)) };
   };
-  // With takeaway (Safari) on, each food plate adds a food box and each tea a tea cup (changeable below).
-  const add = (id: string, d: number) => setCur((c) => {
-    let lines = bump(c.lines, id, d);
-    const p = findItem(id);
-    if (c.takeaway && sf && p && !isSafari(p)) {
-      if (isTea(p) && sf.tea) lines = { ...lines, [sf.tea.id]: Math.max(0, (lines[sf.tea.id] ?? 0) + d) };
-      else if (isFood(p) && sf.food) lines = { ...lines, [sf.food.id]: Math.max(0, (lines[sf.food.id] ?? 0) + d) };
-    }
-    return { ...c, lines };
+  const add = (id: string, d: number) => setCur((c) => ({ ...c, lines: bump(c.lines, id, d) }));
+  // Takeaway (Safari): one tap on + adds one food box or one tea cup, each its own charge, kept at the end of the order.
+  const addSafari = (id: string, d: number) => setCur((c) => {
+    const n = Math.max(0, (c.lines[id] ?? 0) + d);
+    const { [id]: _, ...rest } = c.lines;
+    return { ...c, lines: n > 0 ? { ...rest, [id]: n } : rest };
   });
-  const setTakeaway = (on: boolean) => setCur((c) => {
-    if (!sf) return c;
-    const rest = Object.fromEntries(Object.entries(c.lines).filter(([k]) => k !== sf.food?.id && k !== sf.tea?.id));
-    if (!on) return { ...c, takeaway: false, lines: rest };
-    const count = (f: (p: any) => boolean) => Object.entries(rest).reduce((t, [k, q]) => { const p = findItem(k); return t + (p && f(p) ? q : 0); }, 0);
-    return { ...c, takeaway: true, lines: { ...rest, ...(sf.food ? { [sf.food.id]: count(isFood) } : {}), ...(sf.tea ? { [sf.tea.id]: count(isTea) } : {}) } };
-  });
+  // Dishes only (the takeaway charges are not counted as items).
+  const dishCount = (lines: Lines) => Object.entries(lines).reduce((t, [k, q]) => t + (k === sf?.food?.id || k === sf?.tea?.id ? 0 : q), 0);
+  const hasTakeaway = (lines: Lines) => Boolean(sf && ((lines[sf.food?.id] ?? 0) > 0 || (lines[sf.tea?.id] ?? 0) > 0));
   const pick = (o: any | null) => {
     setOpenId(o?.id ?? null);
-    setEdit(o ? { lines: Object.fromEntries(o.items.map((i: any) => [i.product_id, i.qty])), table: o.table_id ?? '', label: o.label ?? '', note: o.note ?? '', takeaway: o.items.some((i: any) => isSafari(i)) } : null);
+    setEdit(o ? { lines: Object.fromEntries(o.items.map((i: any) => [i.product_id, i.qty])), table: o.table_id ?? '', label: o.label ?? '', note: o.note ?? '' } : null);
     resetPay(); setDone(null);
   };
   // An open order that was paid or cancelled elsewhere: back to a new order.
   useEffect(() => { if (openId && orders.data && !order) { setOpenId(null); setEdit(null); } }, [openId, orders.data, order]);
 
   const items = () => chosenAll.map((p: any) => ({ product: p.id, qty: cur.lines[p.id] }));
-  const ticketOf = (number: number | undefined, d: Draft) => ({ number, table: tableName(d.table), label: [d.takeaway ? 'TAKEAWAY (Safari)' : '', d.label].filter(Boolean).join(' · '), note: d.note, items: chosen.map((p: any) => ({ name: p.name, qty: d.lines[p.id] })) });
+  const ticketOf = (number: number | undefined, d: Draft) => ({ number, table: tableName(d.table), label: [hasTakeaway(d.lines) ? 'TAKEAWAY (Safari)' : '', d.label].filter(Boolean).join(' · '), note: d.note, items: chosen.map((p: any) => ({ name: p.name, qty: d.lines[p.id] })) });
   const finished = () => { resetPay(); orders.reload(); tables.reload(); customers.reload(); setSaved((n) => n + 1); };
   const pay = { date: today, customer: customer || undefined, discount: discountCents, payments: payments.map((p) => ({ method: p.method, amount: toCents(p.amount) })) };
 
@@ -203,7 +192,7 @@ export function RestaurantPOS() {
         <div className="rpos-orders__head"><strong>Open orders</strong><span className="muted small">{open.length ? `${open.length} not paid · ${money(openTotal)}` : 'none — orders sent to the kitchen wait here until paid'}</span></div>
         <div className="rpos-chips">
           <button type="button" className={`rpos-chip rpos-chip--new ${!order ? 'active' : ''}`} onClick={() => pick(null)}>
-            <Plus size={14} /> New order{draft && Object.values(draft.lines).some((q) => q > 0) ? <span className="rpos-chip__badge">{num(Object.values(draft.lines).reduce((a, b) => a + b, 0))}</span> : null}
+            <Plus size={14} /> New order{draft && dishCount(draft.lines) > 0 ? <span className="rpos-chip__badge">{num(dishCount(draft.lines))}</span> : null}
           </button>
           {open.map((o: any) => (
             <button key={o.id} type="button" className={`rpos-chip ${openId === o.id ? 'active' : ''}`} onClick={() => pick(o)}>
@@ -278,25 +267,29 @@ export function RestaurantPOS() {
             </div>
           )}
 
-          {chosen.length > 0 && sf && (
-            <div className={`rpos-safari ${cur.takeaway ? 'on' : ''}`}>
-              <label className="row" style={{ gap: 8, fontWeight: 700 }}><input type="checkbox" checked={Boolean(cur.takeaway)} onChange={(e) => setTakeaway(e.target.checked)} /> Takeaway (Safari)</label>
-              {cur.takeaway && (
-                <div className="rpos-safari__rows">
-                  {[['Food', sf.food], ['Tea', sf.tea]].filter(([, x]) => x).map(([label, x]: any) => (
-                    <div key={x.id} className="cart-line">
-                      <div><strong>{label} takeaway</strong><div className="muted small">{sl(x.price_slsh)} each · {money(usd(x))}</div></div>
-                      <div className="qty-box">
-                        <button type="button" onClick={() => add(x.id, -1)} aria-label={`One less ${label} takeaway`}><Minus size={14} /></button>
-                        <span className="qty-box__n">{num(cur.lines[x.id] ?? 0)}</span>
-                        <button type="button" onClick={() => add(x.id, 1)} aria-label={`One more ${label} takeaway`}><Plus size={14} /></button>
+          {sf && (sf.food || sf.tea) && (
+            <div className="rpos-safari" role="group" aria-label="Takeaway (Safari)">
+              <span className="rpos-safari__title">Takeaway (Safari)</span>
+              <div className="rpos-safari__opts">
+                {[['Food Safari', sf.food], ['Tea Safari', sf.tea]].filter(([, x]) => x).map(([label, x]: any) => {
+                  const n = cur.lines[x.id] ?? 0;
+                  return (
+                    <div key={x.id} className={`rpos-safari__opt ${n > 0 ? 'on' : ''}`}>
+                      <div className="rpos-safari__info">
+                        <strong>{label}</strong>
+                        <span className="small">{sl(x.price_slsh)} each</span>
+                        <span className="small rpos-safari__sum">{n > 0 ? `= ${sl(n * x.price_slsh)}` : '\u00a0'}</span>
                       </div>
-                      <div className="num"><strong>{sl((cur.lines[x.id] ?? 0) * x.price_slsh)}</strong></div>
+                      <div className="rpos-safari__btns">
+                        {n > 0 && <button type="button" className="rpos-safari__btn rpos-safari__btn--minus" onClick={() => addSafari(x.id, -1)} aria-label={`One less ${label}`}><Minus size={15} /></button>}
+                        {n > 0 && <span className="rpos-safari__n">{num(n)}</span>}
+                        <button type="button" className="rpos-safari__btn" onClick={() => addSafari(x.id, 1)} aria-label={`Add ${label}`}><Plus size={16} /></button>
+                      </div>
                     </div>
-                  ))}
-                  {!rate && <div className="mc-warn">Set the restaurant exchange rate (Settings) to charge takeaway in Shillings.</div>}
-                </div>
-              )}
+                  );
+                })}
+              </div>
+              {!rate && <div className="mc-warn">Set the restaurant exchange rate (Settings) to charge takeaway in Shillings.</div>}
             </div>
           )}
 

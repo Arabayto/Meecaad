@@ -395,9 +395,20 @@
 .menu-tile .price-usd { display: block; font-size: 12px; color: var(--text-muted); font-weight: 600; }
 .cart-total__amt { display: inline-flex; flex-direction: column; align-items: flex-end; }
 .cart-total__amt small { font-size: 13px; font-weight: 600; color: var(--text-muted); }
-.rpos-safari { border: 1px dashed var(--border); border-radius: 12px; padding: 10px 12px; }
-.rpos-safari.on { border-style: solid; border-color: var(--primary); background: var(--primary-lighter, #f3faf3); }
-.rpos-safari__rows { margin-top: 6px; }
+.rpos-safari { display: grid; gap: 6px; }
+.rpos-safari__title { font-size: 12px; font-weight: 800; letter-spacing: .4px; text-transform: uppercase; color: var(--text-muted); }
+.rpos-safari__opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rpos-safari__opt { display: flex; flex-direction: column; align-items: stretch; gap: 6px; border: 1px solid var(--border); border-radius: 12px; padding: 8px 8px 8px 10px; background: var(--bg-card); min-width: 0; }
+.rpos-safari__opt.on { border-color: var(--primary); background: var(--primary-lighter, #f3faf3); }
+.rpos-safari__info { display: grid; line-height: 1.25; min-width: 0; }
+.rpos-safari__info strong { font-size: 14px; white-space: nowrap; }
+.rpos-safari__info .small { color: var(--text-muted); white-space: nowrap; }
+.rpos-safari__sum { color: var(--primary) !important; font-weight: 700; }
+.rpos-safari__btns { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.rpos-safari__btn { width: 36px; height: 36px; border-radius: 10px; border: none; background: var(--primary); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.rpos-safari__btn:active { transform: scale(.94); }
+.rpos-safari__btn--minus { background: var(--bg-card); color: var(--text); border: 1px solid var(--border); width: 30px; height: 30px; }
+.rpos-safari__n { min-width: 18px; text-align: center; font-weight: 800; }
 
 /* Expenses: tap the category and how it was paid. */
 .exp-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
