@@ -440,7 +440,7 @@
   .topbar p { font-size: 11px; }
   .topbar h1 { font-size: 17px; margin: 0; }
 }
-.sidebar-link--btn { width: 100%; border: none; background: none; font: inherit; cursor: pointer; text-align: left; }
+.sidebar-link--btn { width: 100%; border: none; background: none; font-family: inherit; cursor: pointer; text-align: left; }
 
 /* ── Restaurant till: menu on the left, the order on the right (tablets too) ──
    The order keeps its total, Pay and Pay later at the bottom, always in the same place;
@@ -490,4 +490,9 @@
   .rpos-grid .rpos-menu { grid-area: menu; }
   .rpos-grid .rpos-cart { grid-area: cart; align-self: start; }
   .rpos-grid .rpos-sales { grid-area: sales; }
+}
+/* Tablets, iPads and phones: no long empty gap in the side menu — Add to Home Screen, Other portals
+   and Log Out follow right after the menu items. */
+@media (max-width: 1199px) {
+  .sidebar-nav, .sidebar-nav-main { flex: 0 0 auto; }
 }
