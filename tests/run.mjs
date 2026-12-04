@@ -1521,6 +1521,42 @@ try {
     assert.equal((await owner.get('/products?business=store')).find((x) => x.id === bulk.ids[0]).avg_cost, 54.32109876);
   });
 
+  await step('WhatsApp debt reminders in every business: message, recorded reminders, permissions', async () => {
+    const staff = { store: client(), restaurant: client(), fuel: client() };
+    await staff.store.post('/auth/login', { username: 'storecash', password: 'store-pass-1' });
+    await staff.restaurant.post('/auth/login', { username: 'cashier1', password: 'till-pass-7' });
+    await staff.fuel.post('/auth/login', { username: 'pumpstaff', password: 'pump-pass-1' });
+    for (const b of ['store', 'restaurant', 'fuel']) {
+      const id = (await owner.post('/customers', { business: b, name: `Reminder ${b}`, phone: '063 4123456', openingDebt: 1250, openingDebtSlsh: 45000, debtNote: 'Notebook' })).id;
+      const free = (await owner.post('/customers', { business: b, name: `Paid up ${b}`, phone: '0634000000' })).id;
+      // The usual message (Somali and English) until a manager changes it.
+      const st = await staff[b].get(`/reminders/settings?business=${b}`);
+      assert.ok(st.template.includes('{name}') && st.template.includes('{amount}') && st.isDefault, `${b}: default message`);
+      assert.equal(st.country, '252');
+      // The people who sell there send a reminder: recorded with what was owed then (both currencies).
+      const r = await staff[b].post(`/customers/${id}/remind`, { business: b, phone: '252634123456' });
+      assert.deepEqual([r.usd, r.slsh], [1250, 45000], `${b}: owed at the time`);
+      await staff[b].post(`/customers/${id}/remind`, { business: b, phone: '252634123456' });
+      const row = (await owner.get(`/customers?business=${b}`)).find((c) => c.id === id);
+      assert.ok(row.last_reminded && row.reminders === 2, `${b}: last reminder shown on the list`);
+      assert.equal((await owner.get(`/customers/${id}/reminders?business=${b}`)).length, 2);
+      // A reminder changes no balance.
+      assert.deepEqual([row.balance, row.balance_slsh], [1250, 45000], `${b}: balances unchanged`);
+      // Nobody is reminded of nothing; a phone must look like a phone; not from another business.
+      assert.equal((await owner.call('POST', `/customers/${free}/remind`, { business: b, phone: '252634000000' })).status, 400, `${b}: owes nothing`);
+      assert.equal((await owner.call('POST', `/customers/${id}/remind`, { business: b, phone: '12' })).status, 400, `${b}: bad phone`);
+      const other = b === 'store' ? 'restaurant' : 'store';
+      assert.equal((await staff[b].call('POST', `/customers/${id}/remind`, { business: other, phone: '252634123456' })).status, 403, `${b}: not in another business`);
+      // Sales staff cannot change the message; the owner can, and can go back to the usual wording.
+      assert.equal((await staff[b].call('PATCH', '/reminders/settings', { business: b, template: 'Pay now {name}' })).status, 403, `${b}: staff cannot change the message`);
+      await owner.patch('/reminders/settings', { business: b, template: 'Salaan {name}, {amount} — {business}' });
+      assert.equal((await staff[b].get(`/reminders/settings?business=${b}`)).template, 'Salaan {name}, {amount} — {business}');
+      await owner.patch('/reminders/settings', { business: b, template: '' });
+      assert.ok((await owner.get(`/reminders/settings?business=${b}`)).isDefault, `${b}: back to the usual wording`);
+    }
+    assert.equal((await owner.call('PATCH', '/reminders/settings', { business: 'store', template: 'x', country: 'abcde' })).status, 400);
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.

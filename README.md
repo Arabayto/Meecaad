@@ -331,3 +331,7 @@ Still worth checking monthly: **D1 → meecaad → Metrics → Rows read**. If t
 - Sessions: random token in an `HttpOnly; SameSite=Strict; Secure` cookie; only its SHA-256 is stored. Changing a user's password, role or disabling them ends their sessions.
 - CSRF: every non-GET request must carry `X-Requested-With: meecaad` (cross-site pages cannot set it).
 - Strict Content-Security-Policy and security headers in `public/_headers`; the API is never cached.
+
+## WhatsApp debt reminders
+
+On **Customers & Debts** (store, restaurant, fuel station) each customer who owes has a green **WhatsApp** button, and **WhatsApp reminders** lists everyone who owes (those not reminded for the longest first). WhatsApp opens (wa.me) with the message ready, showing what is owed in dollars and Shillings; staff press send in WhatsApp. Numbers typed locally (063 4123456) get the country code 252 added. Each reminder is recorded (who, when, what was owed) and the list shows "Reminded 3 days ago". A reminder never changes a balance. The message wording is in **Settings** per business (Branch Admin / owner); `{name}`, `{amount}`, `{usd}`, `{slsh}` and `{business}` are filled in.

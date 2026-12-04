@@ -15,6 +15,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { Tabs } from '../components/Tabs';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { ExpenseCategories } from '../components/ExpenseCategories';
+import { ReminderSettings } from '../components/WhatsAppReminder';
 import { RateSettings } from '../components/RateSettings';
 import { Ledger } from './ReportsPage';
 import { isFuelType } from './FuelInventory';
@@ -650,9 +651,9 @@ export function FuelSettings() {
   const [tab, setTab] = useState('rate');
   return (
     <div className="module-page">
-      <PageHeader icon={<Settings size={22} />} title="Settings" subtitle="Exchange rate, shift times and expense categories" />
-      <div className="panel" style={{ paddingBottom: 0 }}><Tabs tabs={[{ key: 'rate', label: 'Exchange rate' }, { key: 'times', label: 'Shift times' }, { key: 'cats', label: 'Expense categories' }]} activeTab={tab} onTabChange={setTab} /></div>
-      {tab === 'rate' ? <RateSettings business="fuel" /> : tab === 'times' ? <ShiftTimes /> : <ExpenseCategories business="fuel" />}
+      <PageHeader icon={<Settings size={22} />} title="Settings" subtitle="Exchange rate, shift times, expense categories and WhatsApp reminders" />
+      <div className="panel" style={{ paddingBottom: 0 }}><Tabs tabs={[{ key: 'rate', label: 'Exchange rate' }, { key: 'times', label: 'Shift times' }, { key: 'cats', label: 'Expense categories' }, { key: 'wa', label: 'WhatsApp reminders' }]} activeTab={tab} onTabChange={setTab} /></div>
+      {tab === 'rate' ? <RateSettings business="fuel" /> : tab === 'times' ? <ShiftTimes /> : tab === 'wa' ? <ReminderSettings business="fuel" /> : <ExpenseCategories business="fuel" />}
     </div>
   );
 }

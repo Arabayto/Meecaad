@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Plus, Printer, RotateCcw, Trash2, Upload, UserCheck, Users } from 'lucide-react';
+import { MessageCircle, Plus, Printer, RotateCcw, Trash2, Upload, UserCheck, Users } from 'lucide-react';
+import { RemindAllModal, WhatsAppModal, remindedText } from '../components/WhatsAppReminder';
 import { CustomerBulkUpload } from '../components/CustomerBulkUpload';
 import { get, money, patch, post, slsh, toCents, toShillings } from '../api';
 import { useAuth } from '../contexts/AuthContext';
@@ -22,6 +23,8 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
   const [paying, setPaying] = useState<any>(null);
   const [adding, setAdding] = useState<any>(null);
   const [bulk, setBulk] = useState(false);
+  const [wa, setWa] = useState<any>(null);          // WhatsApp reminder to one customer
+  const [waAll, setWaAll] = useState(false);       // WhatsApp reminders to everyone who owes
   const [cancelDebt, setCancelDebt] = useState<any>(null);
   const [statement, setStatement] = useState<any>(null);
   const [cancelPay, setCancelPay] = useState<any>(null);
@@ -42,6 +45,8 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
   const owingSlsh = (list.data ?? []).filter((c: any) => c.balance_slsh > 0).length;
   const openStatement = async (c: any) => setStatement(await get(`/${kind}/${c.id}/statement`, { business: scopeId }));
   const canPay = !admin && (isCustomers ? can('sell') || can('fuel') : can('purchase'));
+  // WhatsApp debt reminders: in a business portal, for whoever gives credit or reads the reports there.
+  const canRemind = isCustomers && !admin && (can('sell') || can('fuel') || can('reports'));
   const canEdit = isCustomers ? can('sell') || can('fuel') || admin : can('purchase') || can('stock') || admin;
 
   return (
@@ -49,9 +54,10 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
       <PageHeader icon={isCustomers ? <UserCheck size={22} /> : <Users size={22} />}
         title={isCustomers ? 'Customers & debts' : 'Suppliers'}
         subtitle={`${isCustomers ? `Customers owe ${money(total)} and ${slsh(totalSlsh)}` : `We owe ${money(total)}`} — ${scope === 'all' ? 'all businesses' : businessName(business)}`}
-        actions={canEdit && !admin && <div className="row">
+        actions={(canEdit || canRemind) && !admin && <div className="row">
+          {canRemind && <button type="button" className="btn btn-wa" onClick={() => setWaAll(true)}><MessageCircle size={16} /> WhatsApp reminders</button>}
           {isCustomers && canPay && <button type="button" className="btn btn-secondary" onClick={() => setBulk(true)}><Upload size={16} /> Bulk upload</button>}
-          <button type="button" className="btn btn-primary" onClick={() => setEdit({})}>Add {isCustomers ? 'customer' : 'supplier'}</button>
+          {canEdit && <button type="button" className="btn btn-primary" onClick={() => setEdit({})}>Add {isCustomers ? 'customer' : 'supplier'}</button>}
         </div>} />
       {isCustomers && (
         <section className="stat-grid">
@@ -84,10 +90,11 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
                     <td className="num"><Money c={c.balance} strong /></td>
                     {isCustomers && <td className="num">{c.balance_slsh ? <strong>{slsh(c.balance_slsh)}</strong> : <span className="muted">—</span>}</td>}
                     <td className="small">{c.last_charge ?? '—'}</td>
-                    <td className="small">{c.last_payment ?? '—'}</td>
+                    <td className="small">{c.last_payment ?? '—'}{isCustomers && c.last_reminded && <div className="wa-reminded">{remindedText(c, today)}</div>}</td>
                     <td>
                       <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
                         {canPay && scope === 'business' && owes && <button type="button" className="btn btn-primary btn-xs" onClick={() => setPaying(c)}>{isCustomers ? 'Receive payment' : 'Pay'}</button>}
+                        {canRemind && owes && <button type="button" className="btn btn-wa btn-xs" onClick={() => setWa(c)} aria-label={`WhatsApp reminder to ${c.name}`} title="Remind on WhatsApp"><MessageCircle size={13} /> WhatsApp</button>}
                         {canPay && isCustomers && scope === 'business' && <button type="button" className="btn btn-secondary btn-xs" onClick={() => setAdding(c)}><Plus size={13} /> Add debt</button>}
                         <button type="button" className="btn btn-ghost btn-xs" onClick={() => openStatement(c)}>{isCustomers ? 'Account' : 'Statement'}</button>
                         {canEdit && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setEdit(c)}>Edit</button>}
@@ -126,6 +133,8 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
 
       {removing && <DeletePartyModal kind={kind} party={removing} onClose={() => setRemoving(null)} onDone={() => { setRemoving(null); list.reload(); deleted.reload(); }} />}
       {edit && <EditModal kind={kind} party={edit} admin={admin} onClose={() => setEdit(null)} onDone={() => { setEdit(null); list.reload(); }} />}
+      {wa && <WhatsAppModal customer={wa} onClose={() => setWa(null)} onSent={() => { setWa(null); list.reload(); }} />}
+      {waAll && <RemindAllModal customers={list.data ?? []} onClose={() => setWaAll(false)} onSent={() => list.reload()} />}
       {bulk && <CustomerBulkUpload existing={list.data ?? []} onClose={() => setBulk(false)} onSaved={() => list.reload()} />}
       {adding && <AddDebtModal party={adding} onClose={() => setAdding(null)} onDone={() => { setAdding(null); list.reload(); }} />}
       {paying && <PayModal kind={kind} party={paying} onClose={() => setPaying(null)} onDone={() => { setPaying(null); list.reload(); }} />}

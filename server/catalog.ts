@@ -621,6 +621,11 @@ function party(kind: 'customer' | 'supplier') {
           FROM slsh_entries WHERE status = 'completed' AND business_id IN (${placeholders(scope)}) GROUP BY customer_id`, ...scope);
         const by = new Map(slsh.map((x) => [x.customer_id, x]));
         for (const r of rows) { r.balance_slsh = by.get(r.id)?.owed ?? 0; r.last_slsh = by.get(r.id)?.last ?? null; }
+        // When each was last reminded on WhatsApp (and how many times).
+        const rem = await all<any>(ctx.db, `SELECT customer_id, MAX(sent_at) AS last, COUNT(*) AS n FROM debt_reminders
+          WHERE business_id IN (${placeholders(scope)}) GROUP BY customer_id`, ...scope);
+        const rby = new Map(rem.map((x) => [x.customer_id, x]));
+        for (const r of rows) { r.last_reminded = rby.get(r.id)?.last ?? null; r.reminders = rby.get(r.id)?.n ?? 0; }
       }
       return rows;
     },
@@ -697,7 +702,7 @@ function party(kind: 'customer' | 'supplier') {
         throw new HttpError(409, kind === 'customer' ? `${c.name} still owes ${amount}. Collect it (or record the payment) before deleting.` : `We still owe ${c.name} ${amount}. Pay it before deleting.`);
       }
       const refs = kind === 'customer'
-        ? ['sales', 'money_movements', 'customer_debts', 'slsh_entries', 'fuel_shift_payments', 'journal_lines', 'fuel_sales', 'duty_sales']
+        ? ['sales', 'money_movements', 'customer_debts', 'slsh_entries', 'debt_reminders', 'fuel_shift_payments', 'journal_lines', 'fuel_sales', 'duty_sales']
         : ['purchases', 'expenses', 'money_movements', 'journal_lines', 'fuel_stock_log'];
       const used = await first<{ n: number }>(ctx.db, `SELECT ${refs.map((t) => `(SELECT COUNT(*) FROM ${t} WHERE ${col} = ?1)`).join(' + ')} AS n`, c.id);
       const tx = new Tx(ctx.db, ctx.user);

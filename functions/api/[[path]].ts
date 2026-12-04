@@ -14,6 +14,7 @@ import * as cleanStart from '../../server/cleanStart';
 import * as shifts from '../../server/shifts';
 import * as fuelShifts from '../../server/fuelShifts';
 import * as fuelItems from '../../server/fuelItems';
+import * as reminders from '../../server/reminders';
 import { ensureSchema } from '../../server/migrate';
 import { metered } from '../../server/metered';
 import { BUSINESSES, HttpError, all, can, today, type Ctx, type Env, type Perm } from '../../server/lib';
@@ -58,6 +59,11 @@ const routes: [string, string, Handler, Perm | ''][] = [
   ['POST', '/customers/:id/delete', cat.customers.remove, ''],
   ['POST', '/customers/:id/restore', cat.customers.restore, ''],
   ['GET', '/customers/:id/statement', cat.customers.statement, ''],
+  // WhatsApp debt reminders: the message wording per business, and a record of each reminder sent.
+  ['GET', '/reminders/settings', reminders.settings, ''],
+  ['PATCH', '/reminders/settings', reminders.setSettings, ''],
+  ['POST', '/customers/:id/remind', reminders.remind, ''],
+  ['GET', '/customers/:id/reminders', reminders.history, ''],
   ['POST', '/customers/:id/debt', ops.createDebt, ''],
   ['POST', '/debts/:id/void', ops.voidDebt, ''],
   ['POST', '/slsh/:id/void', ops.voidSlsh, ''],
