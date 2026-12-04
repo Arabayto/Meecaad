@@ -1,9 +1,12 @@
 {
+  "id": "/",
   "name": "Meecaad",
   "short_name": "Meecaad",
   "description": "Restaurant & Cafe, Fuel Station and Store management",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#FFFFFF",
   "theme_color": "#0B8F08",
   "icons": [
@@ -25,5 +28,6 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
-  ]
+  ],
+  "prefer_related_applications": false
 }

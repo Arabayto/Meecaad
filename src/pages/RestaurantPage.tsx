@@ -145,6 +145,22 @@ export function RestaurantPOS() {
     setEdit(o ? { lines: Object.fromEntries(o.items.map((i: any) => [i.product_id, i.qty])), table: o.table_id ?? '', label: o.label ?? '', note: o.note ?? '' } : null);
     resetPay(); setDone(null);
   };
+  // Tablets and computers: the order panel fits the screen space left below it, so its total, Pay and
+  // Pay later are always visible in the same place (only the order lines scroll inside it).
+  useEffect(() => {
+    const fit = () => {
+      const el = document.querySelector<HTMLElement>('.rpos-cart');
+      if (!el) return;
+      if (window.innerWidth < 600) { el.style.maxHeight = ''; return; }
+      const top = Math.max(el.getBoundingClientRect().top, (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 0) + 10);
+      el.style.maxHeight = `${Math.max(320, window.innerHeight - top - 10)}px`;
+    };
+    fit();
+    window.addEventListener('scroll', fit, { passive: true });
+    window.addEventListener('resize', fit);
+    const t = window.setInterval(fit, 1000);   // content above it can change (open orders, messages)
+    return () => { window.removeEventListener('scroll', fit); window.removeEventListener('resize', fit); window.clearInterval(t); };
+  }, []);
   // An open order that was paid or cancelled elsewhere: back to a new order.
   useEffect(() => { if (openId && orders.data && !order) { setOpenId(null); setEdit(null); } }, [openId, orders.data, order]);
 
@@ -205,9 +221,9 @@ export function RestaurantPOS() {
         </div>
       </div>
 
-      <div className="pos">
+      <div className="pos rpos-grid">
         {/* Menu */}
-        <div className="panel">
+        <div className="panel rpos-menu">
           <div className="row" style={{ marginBottom: 10 }}>
             <input className="form-input" style={{ flex: 1 }} placeholder="Search the menu" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
@@ -234,6 +250,7 @@ export function RestaurantPOS() {
 
         {/* The order and its payment */}
         <div className="panel pos-cart rpos-cart">
+          <div className="rpos-cart__body">
           {done && (
             <div className="rpos-done">
               <CheckCircle2 size={18} />
@@ -309,8 +326,6 @@ export function RestaurantPOS() {
 
           {chosen.length > 0 && (
             <div className="rpos-pay">
-              <div className="cart-total"><span>{num(count)} items{safariLines.length ? ' + takeaway' : ''}{discountCents > 0 ? ` · −${rate ? sl(Number(discount.replace(/,/g, ''))) : money(discountCents)}` : ''}</span>
-                <span className="cart-total__amt">{totalSl !== null ? <>{sl(totalSl)}<small>{money(total)}</small></> : money(total)}</span></div>
               {!split && (
                 <div className="method-picker">
                   {activeMethods.map((m) => <button key={m.id} type="button" className={`btn ${method === m.id ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMethod(m.id)}>{m.name}</button>)}
@@ -347,6 +362,13 @@ export function RestaurantPOS() {
             </div>
           )}
 
+          </div>
+
+          {/* Always in the same place at the bottom of the order: the total, Pay and Pay later. */}
+          <div className="rpos-cart__foot">
+          {chosen.length > 0 && <div className="cart-total"><span>{num(count)} items{safariLines.length ? ' + takeaway' : ''}{discountCents > 0 ? ` · −${rate ? sl(Number(discount.replace(/,/g, ''))) : money(discountCents)}` : ''}</span>
+            <span className="cart-total__amt">{totalSl !== null ? <>{sl(totalSl)}<small>{money(total)}</small></> : money(total)}</span></div>}
+          <div className="rpos-acts">
           {chosen.length > 0 && <button type="button" className="btn btn-primary btn-block rpos-paybtn" disabled={blocked} onClick={payNow}>
             {busy ? 'Saving…' : unpaid > 0 && paid === 0 ? `Save ${totalSl !== null ? sl(totalSl) : money(total)} on credit` : `Pay ${totalSl !== null && unpaid === 0 ? `${sl(totalSl)} (${money(paid)})` : money(paid)}${unpaid > 0 ? ` · ${money(unpaid)} on credit` : ''}`}
           </button>}
@@ -355,27 +377,29 @@ export function RestaurantPOS() {
               <Send size={16} /> {order ? 'Save changes — pay later' : 'Send to kitchen — pay later'}
             </button>
           )}
+          </div>
           {order && (
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <button type="button" className="btn btn-ghost btn-xs" onClick={() => setPrinting({ ticket: ticketOf(order.number, cur) })}><Printer size={12} /> Kitchen ticket</button>
               <button type="button" className="btn btn-danger btn-sm" onClick={() => setCancelling(order)}><X size={14} /> Cancel order</button>
             </div>
           )}
+          </div>
         </div>
+
+        {/* Today's sales: under the menu (the order stays in place beside it) */}
+        <div className="rpos-sales"><SalesPage embedded refreshKey={saved} /></div>
       </div>
 
-      {/* Today's sales underneath */}
-      <SalesPage embedded refreshKey={saved} />
-
-      {/* Phones: the total and Pay stay in reach while scrolling the menu. */}
-      {chosen.length > 0 && (
-        <div className="order-bar no-print">
-          <button type="button" className="order-bar__summary" onClick={() => document.querySelector('.rpos-cart')?.scrollIntoView({ behavior: 'smooth' })}>
-            <strong>{num(count)} items · {totalSl !== null ? sl(totalSl) : money(total)}</strong><span>{order ? `Order #${order.number}` : 'Payment & send'}</span>
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => document.querySelector('.rpos-pay')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Pay / send</button>
-        </div>
-      )}
+      {/* Phones: the order total, Pay and Pay later stay fixed at the bottom of the screen. */}
+      <div className="order-bar rpos-bar no-print">
+        <button type="button" className="order-bar__summary" onClick={() => document.querySelector('.rpos-cart')?.scrollIntoView({ behavior: 'smooth' })}>
+          <strong>{chosen.length ? `${num(count)} items · ${totalSl !== null ? sl(totalSl) : money(total)}` : 'No items yet'}</strong>
+          <span>{order ? `Order #${order.number} · ` : ''}{chosen.length ? `${method === 'credit' && !split ? 'On credit' : split ? 'Split payment' : activeMethods.find((m) => m.id === method)?.name ?? ''} · see order` : 'Tap the menu to add'}</span>
+        </button>
+        {(!order || changed) && <button type="button" className="btn btn-secondary" disabled={busy || !chosen.length} onClick={send} aria-label={order ? 'Save changes, pay later' : 'Send to kitchen, pay later'}><Send size={15} /> Later</button>}
+        <button type="button" className="btn btn-primary" disabled={!chosen.length || blocked} onClick={payNow}>{busy ? '…' : 'Pay'}</button>
+      </div>
 
       {voidSale && <ReasonModal open onClose={() => setVoidSale(null)} title={`Cancel sale #${voidSale.number}?`} action={`/sales/${voidSale.id}/void`} confirmLabel="Cancel sale"
         message="The money is taken back out of the payment method, it no longer counts as a sale, and any debt from it is removed. The cancellation is kept in the records."

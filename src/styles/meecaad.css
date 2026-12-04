@@ -421,3 +421,73 @@
 .btn-wa:disabled { opacity: .5; cursor: not-allowed; }
 .wa-preview { background: #e7fbe9; border-radius: 10px; padding: 10px 12px; white-space: pre-wrap; font-size: 14px; color: #111; display: grid; gap: 4px; }
 .wa-reminded { font-size: 12px; color: var(--text-muted); }
+
+/* ── Compact layout (every page): less space between sections, content starts higher ── */
+.app-shell { min-height: 100vh; min-height: 100dvh; }
+/* The side menu fits the visible screen (the browser's own bars excluded), so Log Out is always in view. */
+.sidebar { height: 100vh; height: 100dvh; }
+.module-page { gap: 12px; }
+.panel { padding: 14px 16px; }
+.panel__header { margin-bottom: 10px; }
+.topbar { padding: 10px 24px; }
+.main-content { padding: 16px 22px; }
+@media (max-width: 1024px) {
+  .module-page { gap: 10px; }
+  .panel { padding: 12px; }
+  .panel__header { margin-bottom: 8px; }
+  .main-content { padding: 10px 12px; }
+  .topbar { padding: 6px 12px; gap: 8px; }
+  .topbar p { font-size: 11px; }
+  .topbar h1 { font-size: 17px; margin: 0; }
+}
+.sidebar-link--btn { width: 100%; border: none; background: none; font: inherit; cursor: pointer; text-align: left; }
+
+/* ── Restaurant till: menu on the left, the order on the right (tablets too) ──
+   The order keeps its total, Pay and Pay later at the bottom, always in the same place;
+   only the order lines scroll. Phones: one column and a fixed bar with Pay and Pay later. */
+.rpos-orders { padding: 8px 12px; gap: 6px; }
+.rpos-orders .rpos-chip { padding: 6px 10px; }
+.pos.rpos-grid { gap: 10px; }
+.rpos-cart { display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden;
+  top: calc(var(--topbar-h, 64px) + 10px); max-height: calc(100vh - var(--topbar-h, 64px) - 20px); max-height: calc(100dvh - var(--topbar-h, 64px) - 20px); }
+.rpos-cart__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; gap: 10px; align-content: start; padding: 12px 14px; }
+.rpos-cart__foot { flex: 0 0 auto; display: grid; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--border); background: var(--bg-card); }
+.rpos-cart__foot:not(:has(button)) { display: none; }
+.rpos-cart__foot .cart-total { font-size: 18px; align-items: flex-start; }
+.rpos-acts { display: grid; gap: 8px; }
+.rpos-acts:empty { display: none; }
+.rpos-pay { gap: 8px; }
+.cart-line { padding: 6px 0; }
+@media (min-width: 600px) {
+  .pos.rpos-grid { grid-template-columns: minmax(0, 1fr) 300px; }
+  .rpos-grid .rpos-cart { position: sticky; }
+  .rpos-bar { display: none !important; }
+  .module-page:has(.rpos-bar) { padding-bottom: 0; }
+}
+@media (min-width: 900px) { .pos.rpos-grid { grid-template-columns: minmax(0, 1fr) 340px; } }
+@media (min-width: 1280px) { .pos.rpos-grid { grid-template-columns: minmax(0, 1fr) 380px; } }
+@media (max-width: 1199px) {
+  .rpos-grid .menu-grid--compact { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 6px; }
+  .rpos-grid .menu-grid--compact .menu-tile__main { padding: 8px 4px 6px; gap: 2px; }
+  .rpos-grid .item-pic { width: 40px !important; height: 40px !important; font-size: 22px !important; }
+  .rpos-grid .menu-tile__main .price { font-size: 13px; }
+  .rpos-grid .menu-tile .price-usd { font-size: 11px; }
+  .rpos-grid .scope-tabs { gap: 4px; }
+  .rpos-grid .scope-tabs button { padding: 6px 11px; }
+}
+@media (max-width: 599px) {
+  .rpos-cart { position: static; max-height: none; overflow: visible; }
+  .rpos-cart__body { overflow: visible; }
+  .rpos-cart__foot .rpos-acts { display: none; }       /* the fixed bar below has Pay and Pay later */
+  .rpos-bar { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .rpos-bar .btn { padding: 0 14px; gap: 6px; }
+}
+/* The page itself scrolls (not the content box), so the order panel can stay in place under the top bar. */
+.main-content:has(.rpos-grid) { overflow: visible; overflow-x: clip; }
+.rpos-sales { min-width: 0; display: grid; gap: 10px; }
+@media (min-width: 600px) {
+  .pos.rpos-grid { grid-template-areas: "menu cart" "sales cart"; align-items: start; }
+  .rpos-grid .rpos-menu { grid-area: menu; }
+  .rpos-grid .rpos-cart { grid-area: cart; align-self: start; }
+  .rpos-grid .rpos-sales { grid-area: sales; }
+}

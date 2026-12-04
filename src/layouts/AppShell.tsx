@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { AddToHomeLink } from '../components/AddToHome';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3, BookOpen, ClipboardCheck, Coffee, FileClock, Fuel, Gauge, Home, LogOut, Menu, PackageSearch, Receipt,
@@ -76,6 +77,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  // The height of the top bar, for panels that stay in place under it (the restaurant order).
+  useEffect(() => {
+    const bar = document.querySelector<HTMLElement>('.topbar');
+    if (!bar || typeof ResizeObserver === 'undefined') return;
+    const set = () => document.documentElement.style.setProperty('--topbar-h', `${bar.offsetHeight}px`);
+    const ro = new ResizeObserver(set); ro.observe(bar); set();
+    return () => ro.disconnect();
+  }, []);
   const refreshing = useRefreshing();
   const id = portal!;
   const items = visibleNav(id, can, Boolean(user?.owner));
@@ -108,6 +117,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             })}
           </div>
           <div className="sidebar-divider" />
+          <AddToHomeLink />
           {portals.length > 1 && (
             <Link to="/" className="sidebar-link" onClick={() => setMobileOpen(false)}>
               <Icon size={18} /><span>Other portals</span>
