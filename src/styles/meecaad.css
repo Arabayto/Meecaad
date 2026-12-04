@@ -496,3 +496,15 @@
 @media (max-width: 1199px) {
   .sidebar-nav, .sidebar-nav-main { flex: 0 0 auto; }
 }
+/* "Install app" in the top bar */
+.topbar__actions .install-btn { width: auto; height: 38px; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--primary); background: var(--primary); color: #fff; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.topbar__actions .install-btn:hover { background: var(--primary-dark, #087006); border-color: var(--primary-dark, #087006); color: #fff; }
+@media (max-width: 480px) { .topbar__actions .install-btn { padding: 0 10px; font-size: 13px; height: 34px; } }
+@media (max-width: 480px) {
+  .install-btn__more { display: none; }
+  .topbar { flex-wrap: nowrap; }
+  .topbar__left { min-width: 0; }
+  .topbar__left h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .user-chip .muted { display: none; }
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AddToHomeLink } from '../components/AddToHome';
+import { InstallAppButton } from '../components/AddToHome';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3, BookOpen, ClipboardCheck, Coffee, FileClock, Fuel, Gauge, Home, LogOut, Menu, PackageSearch, Receipt,
@@ -117,7 +117,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             })}
           </div>
           <div className="sidebar-divider" />
-          <AddToHomeLink />
           {portals.length > 1 && (
             <Link to="/" className="sidebar-link" onClick={() => setMobileOpen(false)}>
               <Icon size={18} /><span>Other portals</span>
@@ -140,6 +139,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
           <div className="topbar__actions">
+            <InstallAppButton />
             <div className="user-chip" title={role ? ROLE_LABELS[role] : ''}>
               {user?.full_name} <span className="muted small">· {role ? ROLE_LABELS[role] : ''}</span>
             </div>
