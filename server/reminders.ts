@@ -6,8 +6,8 @@ import { BUSINESSES, HttpError, Tx, all, bad, can, first, idemKey, newId, nowIso
 // The default message, in Somali then English. {name} {amount} {usd} {slsh} {business} are filled in.
 export const DEFAULT_TEMPLATE = [
   'Salaan {name},',
-  'Waxaad {business} ku leedahay deyn dhan {amount}.',
-  'Fadlan iska bixi ama nala soo xidhiidh. Mahadsanid.',
+  'Waxaa lagugu leeyahay deyn dhan {amount}.',
+  'Fadlan nala soo xidhiidh si aad u bixiso. Mahadsanid.',
   '',
   'Hello {name}, a friendly reminder that you owe {amount} to {business}. Thank you.',
 ].join('\n');
