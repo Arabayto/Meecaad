@@ -66,19 +66,38 @@ async function loadUser(db: D1Database, id: string): Promise<User | null> {
 }
 
 export async function userFromRequest(db: D1Database, req: Request): Promise<User | null> {
+  return (await sessionUser(db, req)).user;
+}
+
+/**
+ * The signed-in user, in one trip to the database: the session, the user and their businesses (and, for a
+ * repeated request, the answer already given to it — the double-tap guard) are read together in one batch.
+ */
+export async function sessionUser(db: D1Database, req: Request, idemKey?: string | null): Promise<{ user: User | null; prior: string | null }> {
   const token = (req.headers.get('Cookie') ?? '').split(/;\s*/).find((c) => c.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
-  if (!token) return null;
+  if (!token) return { user: null, prior: null };
   const id = await sha256(token);
   const now = Date.now();
-  const session = await first<{ user_id: string; last_seen_at: string | null }>(db, 'SELECT user_id, last_seen_at FROM sessions WHERE id = ? AND expires_at > ?', id, nowIso());
-  if (!session) return null;
+  const stmts = [
+    db.prepare(`SELECT s.user_id, s.last_seen_at, u.id, u.username, u.full_name, u.role FROM sessions s
+      JOIN users u ON u.id = s.user_id AND u.active = 1 WHERE s.id = ? AND s.expires_at > ?`).bind(id, nowIso()),
+    db.prepare('SELECT ub.business_id, ub.role FROM sessions s JOIN user_businesses ub ON ub.user_id = s.user_id WHERE s.id = ?').bind(id),
+    ...(idemKey ? [db.prepare(`SELECT response FROM idempotency_keys WHERE key = (SELECT user_id FROM sessions WHERE id = ?) || ':' || ?`).bind(id, idemKey)] : []),
+  ];
+  const [sr, lr, ir] = await db.batch<any>(stmts);
+  const session = sr.results[0];
+  if (!session) return { user: null, prior: null };
   const seen = Date.parse(session.last_seen_at ?? '') || 0;
   if (now - seen > IDLE_HOURS * 3600_000) {
     await db.prepare('DELETE FROM sessions WHERE id = ?').bind(id).run();
-    return null;
+    return { user: null, prior: null };
   }
   if (now - seen > TOUCH_MINUTES * 60_000) await db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').bind(nowIso(), id).run();
-  return loadUser(db, session.user_id);
+  const owner = session.role === 'owner';
+  const links = owner ? [] : (lr.results as { business_id: string; role: BizRole }[]);
+  const roles: User['roles'] = owner ? Object.fromEntries(BUSINESSES.map((b) => [b, 'owner'])) : Object.fromEntries(links.map((l) => [l.business_id, l.role]));
+  const user = { id: session.id, username: session.username, full_name: session.full_name, role: session.role, owner, roles, businesses: BUSINESSES.filter((b) => roles[b]) } as User;
+  return { user, prior: ir?.results[0]?.response ?? null };
 }
 
 function cookie(req: Request, token: string, maxAge: number) {

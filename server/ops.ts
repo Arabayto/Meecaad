@@ -72,12 +72,31 @@ export async function prepareSale(ctx: Ctx, b: any) {
   const date = entryDate(b.date);
   const items = Array.isArray(b.items) ? b.items : [];
   if (!items.length) throw bad('Add at least one item');
-  const products = await all<any>(ctx.db, `SELECT * FROM products WHERE business_id = ? AND active = 1 AND kind IN ('menu', 'item') AND id IN (${placeholders(items)})`,
-    business, ...items.map((i: any) => String(i.product)));
+  // Everything to look up is read at the same time (one wait instead of one after another);
+  // the checks below still run in their usual order.
+  const payIn = (Array.isArray(b.payments) ? b.payments : []).map((pay: any) => ({ method: pay.method, amount: cents(pay.amount, 'Payment amount') }));
+  const [productsR, rateR, methodsR, customerR, dayR, shiftR] = await Promise.allSettled([
+    all<any>(ctx.db, `SELECT * FROM products WHERE business_id = ? AND active = 1 AND kind IN ('menu', 'item') AND id IN (${placeholders(items)})`,
+      business, ...items.map((i: any) => String(i.product))),
+    business === 'restaurant' ? rateOf(ctx.db, business, date) : Promise.resolve(null),
+    all<{ id: string }>(ctx.db, 'SELECT id FROM payment_methods WHERE active = 1'),
+    partyIn(ctx.db, 'customer', b.customer, business),
+    assertDayOpen(ctx.db, business, date),
+    assertShiftCurrent(ctx, business),
+  ]);
+  const got = <T,>(r: PromiseSettledResult<T>): T => { if (r.status === 'rejected') throw r.reason; return r.value; };
+  const products = got(productsR);
   // Restaurant: Shilling prices are turned into dollars at that day's rate.
-  const rate = business === 'restaurant' && products.some((p) => p.price_slsh > 0) ? await rateOf(ctx.db, business, date) : null;
+  const rate = business === 'restaurant' && products.some((p) => p.price_slsh > 0) ? got(rateR) : null;
   if (products.some((p) => String(p.sku ?? '').startsWith('SAFARI_')) && !rate) throw bad('Set the restaurant exchange rate (Settings) to charge takeaway (Safari) in Shillings');
-  for (const p of products) if (business === 'restaurant') p.sale_price = menuPriceCents(p, rate);
+  // Restaurant: the Shilling price of each item, kept beside the dollar price (a dollar-only item at the
+  // rate, rounded to 50 like the till shows it). Shilling totals are price × quantity, never from dollars.
+  const rateAny = business === 'restaurant' ? got(rateR) : null;
+  for (const p of products) {
+    if (business !== 'restaurant') continue;
+    p.unit_slsh = p.price_slsh > 0 ? p.price_slsh : rateAny ? Math.round((p.sale_price * rateAny) / 100 / 50) * 50 : null;
+    p.sale_price = menuPriceCents(p, rate);
+  }
   const lines = items.map((i: any) => {
     const p = products.find((x) => x.id === String(i.product));
     if (!p) throw bad('One of the items is not available for sale');
@@ -101,35 +120,42 @@ export async function prepareSale(ctx: Ctx, b: any) {
       gross = Math.round(q * p.sale_price); price = p.sale_price;
     }
     const d = discountOf(i, gross, `Discount on ${p.name}`);
-    return { id: newId(), p, qty: q, price, total: gross - d.amount, discount: d.amount, discountPct: d.pct, tier, tierQty,
+    const unitSlsh = p.unit_slsh ?? null;
+    const lineSlsh = unitSlsh === null ? null : Math.round(q * unitSlsh) - (d.amount && rateAny ? Math.round((d.amount * rateAny) / 100) : 0);
+    return { id: newId(), p, qty: q, price, total: gross - d.amount, discount: d.amount, discountPct: d.pct, tier, tierQty, unitSlsh, lineSlsh,
       mode: p.wholesale || tier !== 'retail' ? 'wholesale' : 'retail', unitCost, cost: Math.round(q * unitCost) };
   });
   const subtotal = lines.reduce((s: number, l: any) => s + l.total, 0);
   const { amount: discount, pct: discountPct } = discountOf(b, subtotal, 'Discount');
   const total = subtotal - discount;
+  // The Shilling total: the lines' Shilling totals less the discount typed in Shillings (or the dollar discount at the rate).
+  const discountSlsh = Number.isInteger(Number(b.discountSlsh)) && Number(b.discountSlsh) >= 0 ? Number(b.discountSlsh) : rateAny ? Math.round((discount * rateAny) / 100) : 0;
+  const totalSlsh = business === 'restaurant' && lines.every((l: any) => l.lineSlsh !== null) ? Math.max(0, lines.reduce((t: number, l: any) => t + l.lineSlsh, 0) - discountSlsh) : null;
   const payments: { method: string; amount: number }[] = [];
-  for (const pay of Array.isArray(b.payments) ? b.payments : []) {
-    const amount = cents(pay.amount, 'Payment amount');
-    if (amount > 0) payments.push({ method: await paymentMethod(ctx.db, pay.method), amount });
+  const methods = new Set(got(methodsR).map((m) => m.id));
+  for (const pay of payIn) {
+    if (!(pay.amount > 0)) continue;
+    if (!methods.has(String(pay.method ?? ''))) throw bad('Payment method is not valid');
+    payments.push({ method: String(pay.method), amount: pay.amount });
   }
   const paid = payments.reduce((s, p) => s + p.amount, 0);
   if (paid > total) throw bad('Payments are more than the sale total. Enter only the amount kept (give the change back).');
   const credit = total - paid;
-  const customer = await partyIn(ctx.db, 'customer', b.customer, business);
+  const customer = got(customerR);
   if (credit > 0 && !customer) throw bad(`Choose the customer who owes the unpaid ${(credit / 100).toFixed(2)}`);
-  await assertDayOpen(ctx.db, business, date);
-  await assertShiftCurrent(ctx, business);
+  got(dayR);
+  got(shiftR);
   // Cost of goods = exactly what leaves stock (stock-counted items; the restaurant counts none), so inventory and the journal agree.
   const stockOut = lines.reduce((s: number, l: any) => s + l.cost, 0);
 
   const id = newId();
   const tx = new Tx(ctx.db, ctx.user);
-  tx.run(`INSERT INTO sales (id, business_id, number, entry_date, customer_id, subtotal, discount, discount_pct, total, paid_amount, credit_amount, cost_total, note, created_by, created_at)
-          VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sales WHERE business_id = ?), ?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, business, business, date, customer?.id, subtotal, discount, discountPct, total, paid, credit, stockOut, str(b.note, 'Note', { max: 300 }), ctx.user.id, nowIso());
+  tx.run(`INSERT INTO sales (id, business_id, number, entry_date, customer_id, subtotal, discount, discount_pct, total, paid_amount, credit_amount, cost_total, note, created_by, created_at, total_slsh)
+          VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sales WHERE business_id = ?), ?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, business, business, date, customer?.id, subtotal, discount, discountPct, total, paid, credit, stockOut, str(b.note, 'Note', { max: 300 }), ctx.user.id, nowIso(), totalSlsh);
   for (const l of lines) {
-    tx.run('INSERT INTO sale_items (id, sale_id, product_id, name, qty, unit_price, unit_cost, line_total, discount, discount_pct, mode, tier, tier_qty) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      l.id, id, l.p.id, l.p.name, l.qty, l.price, l.unitCost, l.total, l.discount, l.discountPct, l.mode, l.tier, l.tierQty);
+    tx.run('INSERT INTO sale_items (id, sale_id, product_id, name, qty, unit_price, unit_cost, line_total, discount, discount_pct, mode, tier, tier_qty, unit_slsh, line_slsh) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      l.id, id, l.p.id, l.p.name, l.qty, l.price, l.unitCost, l.total, l.discount, l.discountPct, l.mode, l.tier, l.tierQty, l.unitSlsh, l.lineSlsh);
     if (l.p.track_stock) tx.stock({ business, product: l.p.id, date, type: 'sale', qty: -l.qty, unitCost: l.p.avg_cost, value: -l.cost, refType: 'sale', refId: id });
   }
   for (const p of payments) tx.run('INSERT INTO sale_payments (id, sale_id, method_id, amount) VALUES (?,?,?,?)', newId(), id, p.method, p.amount);
@@ -191,17 +217,24 @@ export async function voidSale(ctx: Ctx) {
   if (s.returned_amount > 0) throw new HttpError(409, 'This sale has returns. Return the remaining items instead of cancelling.');
   const reason = str(ctx.body.reason, 'Reason', { required: true, max: 300 });
   const date = today();
-  await assertDayOpen(ctx.db, business, date);
-  await assertShiftCurrent(ctx, business);
   const tx = new Tx(ctx.db, ctx.user);
+  // The checks and the reads at the same time (one wait), then used in their usual order.
+  const [dayR, shiftR, itemsR, revR] = await Promise.allSettled([
+    assertDayOpen(ctx.db, business, date),
+    assertShiftCurrent(ctx, business),
+    all<any>(ctx.db, `SELECT si.*, p.track_stock FROM sale_items si JOIN products p ON p.id = si.product_id WHERE sale_id = ?`, s.id),
+    tx.reversal('sale', s.id),
+  ]);
+  const got = <T,>(r: PromiseSettledResult<T>): T => { if (r.status === 'rejected') throw r.reason; return r.value; };
+  got(dayR); got(shiftR);
   tx.run(`UPDATE sales SET status = 'voided', void_reason = ?, voided_by = ?, voided_at = ? WHERE id = ? AND status = 'completed'`, reason, ctx.user.id, nowIso(), s.id);
-  for (const i of await all<any>(ctx.db, `SELECT si.*, p.track_stock FROM sale_items si JOIN products p ON p.id = si.product_id WHERE sale_id = ?`, s.id)) {
+  for (const i of got(itemsR)) {
     if (!i.track_stock) continue;
     const value = Math.round(i.qty * i.unit_cost);
     tx.run(REPRICE, i.qty, value, i.qty, i.product_id);
     tx.stock({ business, product: i.product_id, date, type: 'sale_void', qty: i.qty, unitCost: i.unit_cost, value, refType: 'sale', refId: s.id, reason });
   }
-  await tx.reverse('sale', s.id, date, 'sale_void', `Cancelled sale #${s.number}: ${reason}`);
+  tx.applyReversal(got(revR), date, 'sale_void', `Cancelled sale #${s.number}: ${reason}`);
   tx.audit('void', 'sale', s.id, business, { reason, total: s.total });
   return tx.commit(idemKey(ctx), { id: s.id });
 }

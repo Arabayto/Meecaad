@@ -187,6 +187,7 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
   const res = await handle(request, meter?.db as D1Database);
   const rows = meter?.rows() ?? 0;
   res.headers.set('X-Rows-Read', String(rows));
+  res.headers.set('X-DB-Calls', String(meter?.calls() ?? 0));
   if (rows > 50_000) console.warn(`Heavy request: ${request.method} ${new URL(request.url).pathname} read ${rows} rows`);
   return res;
 }
@@ -217,7 +218,9 @@ async function handle(request: Request, db: D1Database): Promise<Response> {
     if (path === '/auth/setup' && method === 'POST') return await auth.setup(db, request, body);
     if (path === '/auth/logout' && method === 'POST') return await auth.logout(db, request);
 
-    const user = await auth.userFromRequest(db, request);
+    // The user and the double-tap guard in one trip to the database.
+    const idem = method === 'POST' ? request.headers.get('Idempotency-Key') : null;
+    const { user, prior } = await auth.sessionUser(db, request, idem);
     if (!user) throw new HttpError(401, 'Please sign in');
     for (const [m, pattern, handler, perm] of routes) {
       if (m !== method) continue;
@@ -227,11 +230,7 @@ async function handle(request: Request, db: D1Database): Promise<Response> {
       if (!user.businesses.length && BUSINESSES.length) throw new HttpError(403, 'Your account has no business assigned');
       // A repeated request (double tap, retry after a lost connection) gets the first result back,
       // before any check that the first request has already changed (e.g. "already paid").
-      const key = method === 'POST' ? request.headers.get('Idempotency-Key') : null;
-      if (key) {
-        const prior = await db.prepare('SELECT response FROM idempotency_keys WHERE key = ?').bind(`${user.id}:${key}`).first<{ response: string }>();
-        if (prior) return json(JSON.parse(prior.response));
-      }
+      if (prior) return json(JSON.parse(prior));
       const result = await handler({ db, req: request, url, params, body, user });
       return result instanceof Response ? result : json(result);
     }

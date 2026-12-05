@@ -1,5 +1,8 @@
 import { money, num } from '../api';
 import { fmtTime } from './ui';
+
+// Restaurant sales keep their Shilling amounts (price × quantity): shown beside the dollars.
+const slText = (n: number) => `${Math.round(n).toLocaleString('en-US')} SLSH`;
 import { isWeighted, qtyText } from './weight';
 
 const pctText = (p: number | null | undefined) => (p ? ` (${num(p, 2)}%)` : '');
@@ -27,9 +30,10 @@ export function SaleReceipt({ sale }: { sale: any }) {
                   ? `${num(i.tier_qty)} × ${i.tier === 'half' ? 'offer' : i.pack_name ?? 'pack'} (${num(i.qty)} ${i.unit}) × ${money(Math.round((i.line_total + (i.discount ?? 0)) / i.tier_qty))}`
                   : i.tier === 'half' || i.tier === 'whole'
                   ? `${num(i.tier_qty)} ${i.tier === 'half' ? 'half ' : ''}${i.pack_name ?? 'pack'} (${qtyText(i, i.qty)}) × ${money(Math.round((i.line_total + (i.discount ?? 0)) / i.tier_qty))}`
+                  : i.unit_slsh != null ? `${num(i.qty)} × ${slText(i.unit_slsh)} (${money(i.unit_price)})`
                   : `${isWeighted(i) ? qtyText(i, i.qty) : `${num(i.qty)}${i.mode === 'wholesale' && i.unit ? ` ${i.unit}` : ''}`} × ${money(i.unit_price)}`}{i.returned_qty > 0 ? ` · returned ${num(i.returned_qty)}` : ''}</div>
                 {i.discount > 0 && <div className="muted">Discount{pctText(i.discount_pct)} −{money(i.discount)} (was {money(i.line_total + i.discount)})</div>}</td>
-              <td className="num">{money(i.line_total)}</td>
+              <td className="num">{i.line_slsh != null ? <>{slText(i.line_slsh)}<div className="muted">{money(i.line_total)}</div></> : money(i.line_total)}</td>
             </tr>
           ))}
         </tbody>
@@ -40,7 +44,8 @@ export function SaleReceipt({ sale }: { sale: any }) {
           {(sale.discount > 0 || lineDiscounts > 0) && <tr><td>Subtotal</td><td className="num">{money(sale.subtotal)}</td></tr>}
           {sale.discount > 0 && <tr><td>Discount on the sale{pctText(sale.discount_pct)}</td><td className="num">−{money(sale.discount)}</td></tr>}
           {sale.discount + lineDiscounts > 0 && <tr><td>You saved</td><td className="num">{money(sale.discount + lineDiscounts)}</td></tr>}
-          <tr><td><strong>Total</strong></td><td className="num"><strong>{money(sale.total)}</strong></td></tr>
+          {sale.total_slsh != null && <tr><td><strong>Total (SLSH)</strong></td><td className="num"><strong>{slText(sale.total_slsh)}</strong></td></tr>}
+          <tr><td><strong>{sale.total_slsh != null ? 'Total (USD)' : 'Total'}</strong></td><td className="num"><strong>{money(sale.total)}</strong></td></tr>
           {sale.payments.map((p: any) => <tr key={p.id}><td>Paid {p.method_name}</td><td className="num">{money(p.amount)}</td></tr>)}
           {sale.credit_amount > 0 && <tr><td><strong>On credit (owed)</strong></td><td className="num"><strong>{money(sale.credit_amount)}</strong></td></tr>}
           {sale.returns?.map((r: any) => <tr key={r.id}><td>Returned ({r.refund_method_name ?? 'off debt'})</td><td className="num">−{money(r.amount)}</td></tr>)}

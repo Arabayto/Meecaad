@@ -167,7 +167,7 @@ export function RestaurantPOS() {
   const items = () => chosenAll.map((p: any) => ({ product: p.id, qty: cur.lines[p.id] }));
   const ticketOf = (number: number | undefined, d: Draft) => ({ number, table: tableName(d.table), label: [hasTakeaway(d.lines) ? 'TAKEAWAY (Safari)' : '', d.label].filter(Boolean).join(' · '), note: d.note, items: chosen.map((p: any) => ({ name: p.name, qty: d.lines[p.id] })) });
   const finished = () => { resetPay(); orders.reload(); tables.reload(); customers.reload(); setSaved((n) => n + 1); };
-  const pay = { date: today, customer: customer || undefined, discount: discountCents, payments: payments.map((p) => ({ method: p.method, amount: toCents(p.amount) })) };
+  const pay = { date: today, customer: customer || undefined, discount: discountCents, discountSlsh: rate ? Number(discount.replace(/,/g, '')) || 0 : undefined, payments: payments.map((p) => ({ method: p.method, amount: toCents(p.amount) })) };
 
   const payNow = async () => {
     const r: any = await run((key) => (order
@@ -180,7 +180,7 @@ export function RestaurantPOS() {
     if (order) { setOpenId(null); setEdit(null); } else setDraft(emptyDraft());
     finished();
     const sale = await get(`/sales/${saleId}`).catch(() => null);
-    setDone({ text: `${label} paid · ${money(sale?.total ?? total)}`, sale, ticket });
+    setDone({ text: `${label} paid · ${sale?.total_slsh != null ? `${sl(sale.total_slsh)} · ` : totalSl !== null ? `${sl(totalSl)} · ` : ''}${money(sale?.total ?? total)}`, sale, ticket });
   };
   const send = async () => {
     const r: any = await run((key) => (order
@@ -196,6 +196,8 @@ export function RestaurantPOS() {
 
   const open = orders.data ?? [];
   const openTotal = open.reduce((s: number, o: any) => s + o.total, 0);
+  // Shillings side by side (price × quantity), when every open order has its Shilling prices.
+  const openTotalSl = open.length && open.every((o: any) => o.total_slsh != null) ? open.reduce((s: number, o: any) => s + o.total_slsh, 0) : null;
   const freeTables = (tables.data ?? []).filter((t: any) => t.active && (!t.order_id || t.order_id === openId));
   const blocked = busy || !chosen.length || unpaid < 0 || (unpaid > 0 && !customer);
 
@@ -205,7 +207,7 @@ export function RestaurantPOS() {
 
       {/* Open orders: tap one to add items or take its payment */}
       <div className="panel rpos-orders">
-        <div className="rpos-orders__head"><strong>Open orders</strong><span className="muted small">{open.length ? `${open.length} not paid · ${money(openTotal)}` : 'none — orders sent to the kitchen wait here until paid'}</span></div>
+        <div className="rpos-orders__head"><strong>Open orders</strong><span className="muted small">{open.length ? `${open.length} not paid · ${openTotalSl !== null ? `${sl(openTotalSl)} · ` : ''}${money(openTotal)}` : 'none — orders sent to the kitchen wait here until paid'}</span></div>
         <div className="rpos-chips">
           <button type="button" className={`rpos-chip rpos-chip--new ${!order ? 'active' : ''}`} onClick={() => pick(null)}>
             <Plus size={14} /> New order{draft && dishCount(draft.lines) > 0 ? <span className="rpos-chip__badge">{num(dishCount(draft.lines))}</span> : null}
@@ -214,7 +216,7 @@ export function RestaurantPOS() {
             <button key={o.id} type="button" className={`rpos-chip ${openId === o.id ? 'active' : ''}`} onClick={() => pick(o)}>
               <strong>#{o.number}</strong>
               <span className="rpos-chip__who">{o.table_name ?? o.label ?? o.items.map((i: any) => `${num(i.qty)} ${i.name}`).join(', ')}</span>
-              <span className="rpos-chip__amt">{money(o.total)}</span>
+              <span className="rpos-chip__amt">{o.total_slsh != null ? sl(o.total_slsh) : money(o.total)}</span>
               <span className="rpos-chip__age">{since(o.created_at)}</span>
             </button>
           ))}

@@ -1557,6 +1557,26 @@ try {
     assert.equal((await owner.call('PATCH', '/reminders/settings', { business: 'store', template: 'x', country: 'abcde' })).status, 400);
   });
 
+  await step('restaurant Shillings are price × quantity (side by side with dollars, never converted back)', async () => {
+    const day = '2026-01-02';
+    await owner.post('/rates', { business: 'restaurant', rate: 8500, date: day });
+    const p = (await owner.post('/products', { business: 'restaurant', name: 'Sambuuse SL', kind: 'menu', salePrice: 0, priceSlsh: 1500 })).id;
+    const s = await owner.post('/sales', { business: 'restaurant', date: day, items: [{ product: p, qty: 3 }], payments: [{ method: 'cash', amount: 54 }] });
+    const sale = await owner.get(`/sales/${s.id}`);
+    assert.deepEqual([sale.items[0].unit_slsh, sale.items[0].line_slsh, sale.total_slsh], [1500, 4500, 4500], '3 × 1,500 = 4,500 SLSH (not 4,590 from $0.54)');
+    assert.equal(sale.total, 54, 'dollars on their own: 3 × $0.18');
+    // A discount typed in Shillings comes off the Shilling total as typed.
+    const d = await owner.post('/sales', { business: 'restaurant', date: day, items: [{ product: p, qty: 2 }], discount: 6, discountSlsh: 500, payments: [{ method: 'cash', amount: 30 }] });
+    assert.equal((await owner.get(`/sales/${d.id}`)).total_slsh, 2500);
+    assert.ok((await owner.get(`/sales?business=restaurant&from=${day}&to=${day}`)).some((x) => x.id === s.id && x.total_slsh === 4500), 'listed with its Shilling total');
+    // Store sales have no Shilling total.
+    const st = (await owner.get('/sales?business=store')).find(Boolean);
+    assert.ok(!st || st.total_slsh === null);
+    // Cancelling with no reason typed still works (the screen sends "No reason given").
+    await owner.post(`/sales/${s.id}/void`, { reason: 'No reason given' });
+    assert.equal((await owner.get(`/sales/${s.id}`)).void_reason, 'No reason given');
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.

@@ -221,16 +221,18 @@ export function slshTotals(db: D1Database, scope: string[]) {
 }
 
 export async function assertDayOpen(db: D1Database, business: string, date: string) {
-  const last = await first<{ d: string | null }>(db, `SELECT MAX(entry_date) AS d FROM daily_closings WHERE business_id = ? AND status = 'closed'`, business);
-  if (last?.d && date <= last.d) {
-    throw new HttpError(409, `The ${business} business is closed up to ${last.d}. Use a later date, or ask the owner/manager to reopen that day.`);
+  // One trip to the database for both checks: the last closed day, and a month/year the owner locked.
+  const r = await first<{ last: string | null; lock: string | null; period: string | null }>(db,
+    `SELECT (SELECT MAX(entry_date) FROM daily_closings WHERE business_id = ?1 AND status = 'closed') AS last,
+            l.locked_until AS lock, l.period AS period
+     FROM (SELECT 1) LEFT JOIN (SELECT locked_until, period FROM period_locks WHERE business_id = ?1 AND status = 'locked' AND ?2 <= locked_until
+       AND ?2 >= (CASE kind WHEN 'month' THEN period || '-01' ELSE period || '-01-01' END) LIMIT 1) l ON 1 = 1`, business, date);
+  if (r?.last && date <= r.last) {
+    throw new HttpError(409, `The ${business} business is closed up to ${r.last}. Use a later date, or ask the owner/manager to reopen that day.`);
   }
   // A month or year the owner has closed (locked) cannot change any more.
-  const lock = await first<{ d: string | null; p: string | null }>(db,
-    `SELECT locked_until AS d, period AS p FROM period_locks WHERE business_id = ? AND status = 'locked' AND ? <= locked_until
-       AND ? >= (CASE kind WHEN 'month' THEN period || '-01' ELSE period || '-01-01' END) LIMIT 1`, business, date, date);
-  if (lock?.d) {
-    throw new HttpError(409, `${lock.p} is closed (locked by the owner). Records dated in it can no longer be added or changed.`);
+  if (r?.lock) {
+    throw new HttpError(409, `${r.period} is closed (locked by the owner). Records dated in it can no longer be added or changed.`);
   }
 }
 
@@ -339,18 +341,33 @@ export class Tx {
 
   /** Reverses every not-yet-reversed journal entry of a record, dated `date`. */
   async reverse(refType: string, refId: string, date: string, type: string, memo: string) {
-    const entries = await all<{ id: string; business_id: string; amount: number }>(
-      this.db,
-      `SELECT e.id, e.business_id, e.amount FROM journal_entries e
+    this.applyReversal(await this.reversal(refType, refId), date, type, memo);
+  }
+
+  /** The journal entries of a record that are not reversed yet, with their lines: one read. */
+  async reversal(refType: string, refId: string) {
+    const rows = await all<any>(this.db,
+      `SELECT e.id AS e_id, e.business_id AS e_business, e.amount AS e_amount, e.ref_type AS e_ref_type, e.ref_id AS e_ref_id,
+              l.account, l.amount, l.method_id, l.customer_id, l.supplier_id, l.category
+       FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id
        WHERE e.ref_type = ? AND e.ref_id = ? AND e.reverses_id IS NULL
-         AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = e.id)`,
-      refType, refId,
-    );
+         AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = e.id)
+       ORDER BY e.rowid, l.rowid`, refType, refId);
+    const entries: { id: string; business: string; amount: number; refType: string; refId: string; lines: any[] }[] = [];
+    for (const r of rows) {
+      let e = entries[entries.length - 1];
+      if (!e || e.id !== r.e_id) { e = { id: r.e_id, business: r.e_business, amount: r.e_amount, refType: r.e_ref_type, refId: r.e_ref_id, lines: [] }; entries.push(e); }
+      e.lines.push(r);
+    }
+    return entries;
+  }
+
+  /** Adds the reversing entries (each line with the opposite sign) for what reversal() read. */
+  applyReversal(entries: Awaited<ReturnType<Tx['reversal']>>, date: string, type: string, memo: string) {
     for (const e of entries) {
-      const lines = await all<any>(this.db, 'SELECT * FROM journal_lines WHERE entry_id = ?', e.id);
       this.journal(
-        { business: e.business_id, date, type, refType, refId, memo, amount: -e.amount, reversesId: e.id },
-        lines.map((l) => ({ account: l.account, amount: -l.amount, method: l.method_id, customer: l.customer_id, supplier: l.supplier_id, category: l.category })),
+        { business: e.business, date, type, refType: e.refType, refId: e.refId, memo, amount: -e.amount, reversesId: e.id },
+        e.lines.map((l) => ({ account: l.account, amount: -l.amount, method: l.method_id, customer: l.customer_id, supplier: l.supplier_id, category: l.category })),
       );
     }
   }

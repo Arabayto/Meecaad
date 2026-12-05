@@ -39,7 +39,9 @@ export function SalesPage({ embedded = false, refreshKey = 0 }: { embedded?: boo
   // Sales tracking (store only, for those who see reports): profit of each sale and of the period shown.
   const tracking = business === 'store' && can('reports');
   const profit = completed.reduce((s: number, r: any) => s + (r.profit ?? 0), 0);
-  const summary = `${totals.count} sales · ${money(totals.sales)} after returns · ${money(totals.credit)} given on credit${tracking ? ` · ${money(profit)} profit` : ''}`;
+  // Restaurant: the Shilling total of the sales (each sale's own Shilling amount, not converted).
+  const slTotal = completed.length && completed.every((r: any) => r.total_slsh != null && !r.returned_amount) ? completed.reduce((s: number, r: any) => s + r.total_slsh, 0) : null;
+  const summary = `${totals.count} sales · ${slTotal !== null ? `${Math.round(slTotal).toLocaleString('en-US')} SLSH · ` : ''}${money(totals.sales)} after returns · ${money(totals.credit)} given on credit${tracking ? ` · ${money(profit)} profit` : ''}`;
   return (
     <div className={embedded ? 'form-stack' : 'module-page'}>
       {!embedded && <PageHeader icon={<Receipt size={22} />} title={`Sales history — ${businessName(business)}`} subtitle={summary} />}
@@ -69,7 +71,7 @@ export function SalesPage({ embedded = false, refreshKey = 0 }: { embedded?: boo
                   <td><strong>{s.number}</strong></td>
                   <td className="small">{fmtTime(s.created_at)}</td>
                   <td>{s.customer_name ?? <span className="muted">Walk-in</span>}</td>
-                  <td className="num"><Money c={s.total} />{s.returned_amount > 0 && <div className="small muted">−{money(s.returned_amount)} returned</div>}</td>
+                  <td className="num">{s.total_slsh != null && <div><strong>{Math.round(s.total_slsh).toLocaleString('en-US')} SLSH</strong></div>}<Money c={s.total} />{s.returned_amount > 0 && <div className="small muted">−{money(s.returned_amount)} returned</div>}</td>
                   <td className="small">{s.payments_text ?? '—'}</td>
                   <td className="num">{s.credit_amount ? money(s.credit_amount) : '—'}</td>
                   {tracking && <td className="num">{s.status === 'completed' ? <span style={{ color: s.profit < 0 ? '#b91c1c' : '#15803d' }}>{money(s.profit)}</span> : '—'}</td>}

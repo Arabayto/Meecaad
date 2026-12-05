@@ -208,27 +208,40 @@ export const addDays = (date: string, days: number) =>
   new Date(Date.parse(date + 'T00:00:00Z') + days * 86_400_000).toISOString().slice(0, 10);
 
 /** Asks for a reason, then posts it (cancel sale, reopen day, …). */
-export function ReasonModal({ open, title, message, action, confirmLabel = 'Confirm', onClose, onDone }: {
-  open: boolean; title: string; message: ReactNode; action: string; confirmLabel?: string; onClose: () => void; onDone: () => void;
+// One-tap reasons for cancelling (the reason is optional; typing one is still possible).
+const QUICK_REASONS = ['Wrong order', 'Customer changed mind', 'Customer left', 'Entered by mistake', 'Entered twice'];
+
+/** Confirm a cancellation in two taps: Cancel → (pick a reason if you like) → confirm. Without a reason, "No reason given" is recorded. */
+export function ReasonModal({ open, title, message, action, confirmLabel = 'Confirm', onClose, onDone, reasons = QUICK_REASONS }: {
+  open: boolean; title: string; message: ReactNode; action: string; confirmLabel?: string; onClose: () => void; onDone: () => void; reasons?: string[];
 }) {
   const [reason, setReason] = useState('');
+  const [typing, setTyping] = useState(false);
   const { run, busy } = useSubmit();
-  useEffect(() => { if (!open) setReason(''); }, [open]);
+  useEffect(() => { if (!open) { setReason(''); setTyping(false); } }, [open]);
   const submit = async () => {
-    const r = await run((key) => post(action, { reason }, key), 'Saved');
+    const r = await run((key) => post(action, { reason: reason.trim() || 'No reason given' }, key), 'Done');
     if (r) { onClose(); onDone(); }
   };
   return (
     <Modal open={open} onClose={onClose} title={title} width="sm"
       footer={<>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Back</button>
-        <button type="button" className="btn btn-danger" disabled={busy || !reason.trim()} onClick={submit}>{confirmLabel}</button>
+        <button type="button" className="btn btn-danger" disabled={busy} onClick={submit} autoFocus>{busy ? 'Saving…' : confirmLabel}</button>
       </>}>
       <div className="form-stack">
         <div>{message}</div>
-        <Field label="Reason (required)">
-          <textarea className="form-textarea" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
-        </Field>
+        <div>
+          <span className="form-field__label">Reason <span className="muted">(optional — tap one)</span></span>
+          <div className="exp-chips" role="radiogroup" aria-label="Reason">
+            {reasons.map((r) => (
+              <button key={r} type="button" role="radio" aria-checked={reason === r} className={reason === r ? 'on' : ''}
+                onClick={() => { setReason(reason === r ? '' : r); setTyping(false); }}>{r}</button>
+            ))}
+            <button type="button" className={typing ? 'on' : ''} onClick={() => { setTyping(true); if (reasons.includes(reason)) setReason(''); }}>Other…</button>
+          </div>
+        </div>
+        {typing && <textarea className="form-textarea" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Type the reason" autoFocus />}
       </div>
     </Modal>
   );

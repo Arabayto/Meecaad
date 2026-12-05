@@ -3,6 +3,12 @@ name = "meecaad"
 pages_build_output_dir = "dist"
 compatibility_date = "2025-09-01"
 
+# Smart Placement: Cloudflare runs the API next to the database instead of next to the user.
+# Each save talks to the database several times; close to it those trips take a few milliseconds
+# instead of 100–200 ms each from far away (one trip from the user to the API remains).
+[placement]
+mode = "smart"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "meecaad"
