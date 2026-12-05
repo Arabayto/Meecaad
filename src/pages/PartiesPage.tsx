@@ -75,7 +75,7 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
         </div>
         <ErrorBox error={list.error} />
         <div className="table-wrap">
-          <table>
+          <table className="parties-table">
             <thead><tr><th>Name</th>{admin && <th>Businesses</th>}<th className="hide-sm">Phone</th>{isCustomers ? <><th className="num">Owes (USD)</th><th className="num">Owes (SLSH)</th></> : <th className="num">We owe</th>}<th>Last {isCustomers ? 'credit' : 'purchase'}</th><th>Last payment</th><th></th></tr></thead>
             <tbody>
               {rows.map((c: any) => {
@@ -84,15 +84,15 @@ export function PartiesPage({ kind }: { kind: 'customers' | 'suppliers' }) {
                 const owes = c.balance > 0 || (isCustomers && c.balance_slsh > 0);
                 return (
                   <tr key={c.id} style={{ opacity: c.active ? 1 : 0.5 }}>
-                    <td><strong>{c.name}</strong> {overdue && <StatusBadge label="Overdue" tone="red" />}{c.phone && <div className="small muted show-sm">{c.phone}</div>}{c.notes && <div className="small muted">{c.notes}</div>}</td>
-                    {admin && <td><div className="row">{(c.businesses ?? []).map((b: string) => <BizTag key={b} id={b} />)}</div></td>}
-                    <td className="small hide-sm">{c.phone}</td>
-                    <td className="num"><Money c={c.balance} strong /></td>
-                    {isCustomers && <td className="num">{c.balance_slsh ? <strong>{slsh(c.balance_slsh)}</strong> : <span className="muted">—</span>}</td>}
-                    <td className="small">{c.last_charge ?? '—'}</td>
-                    <td className="small">{c.last_payment ?? '—'}{isCustomers && c.last_reminded && <div className="wa-reminded">{remindedText(c, today)}</div>}</td>
-                    <td>
-                      <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+                    <td className="pt-name"><strong>{c.name}</strong> {overdue && <StatusBadge label="Overdue" tone="red" />}{c.phone && <div className="small muted show-sm pt-phone2">{c.phone}</div>}{c.notes && <div className="small muted">{c.notes}</div>}</td>
+                    {admin && <td className="pt-biz"><div className="row">{(c.businesses ?? []).map((b: string) => <BizTag key={b} id={b} />)}</div></td>}
+                    <td className="small hide-sm pt-phone">{c.phone}</td>
+                    <td className="num pt-usd" data-label={isCustomers ? 'USD' : 'We owe'}><Money c={c.balance} strong /></td>
+                    {isCustomers && <td className="num pt-slsh" data-label="SLSH">{c.balance_slsh ? <strong>{slsh(c.balance_slsh)}</strong> : <span className="muted">—</span>}</td>}
+                    <td className="small pt-last" data-label={`Last ${isCustomers ? 'credit' : 'purchase'}`}>{c.last_charge ?? '—'}</td>
+                    <td className="small pt-last" data-label="Last payment">{c.last_payment ?? '—'}{isCustomers && c.last_reminded && <div className="wa-reminded">{remindedText(c, today)}</div>}</td>
+                    <td className="pt-act">
+                      <div className="row pt-btns">
                         {canPay && scope === 'business' && owes && <button type="button" className="btn btn-primary btn-xs" onClick={() => setPaying(c)}>{isCustomers ? 'Receive payment' : 'Pay'}</button>}
                         {canRemind && owes && <button type="button" className="btn btn-wa btn-xs" onClick={() => setWa(c)} aria-label={`WhatsApp reminder to ${c.name}`} title="Remind on WhatsApp"><MessageCircle size={13} /> WhatsApp</button>}
                         {canPay && isCustomers && scope === 'business' && <button type="button" className="btn btn-secondary btn-xs" onClick={() => setAdding(c)}><Plus size={13} /> Add debt</button>}

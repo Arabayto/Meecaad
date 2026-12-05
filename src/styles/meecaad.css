@@ -508,3 +508,39 @@
   .topbar__left h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .topbar .user-chip .muted { display: none; }
 }
+
+/* ── Tablets and phones: no sideways scrolling ──
+   Customers / suppliers: each person is one compact card (name and phone, what they owe in dollars and
+   Shillings, the last dates, then all the buttons wrapped underneath) — nothing removed. */
+.pt-btns { justify-content: flex-end; flex-wrap: wrap; }
+@media (max-width: 1024px) {
+  .table-wrap:has(> .parties-table) { overflow-x: visible; }
+  .parties-table thead { display: none; }
+  .parties-table, .parties-table tbody { display: block; width: 100%; }
+  .parties-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 14px; row-gap: 4px; align-items: start;
+    padding: 10px 2px; border-bottom: 1px solid var(--border); }
+  .parties-table tr:hover td { background: none; }
+  .parties-table td { display: block; padding: 0 !important; border: none !important; min-width: 0; }
+  .parties-table .pt-name { grid-column: 1; }
+  .parties-table .pt-name .pt-phone2 { display: block; }
+  .parties-table .pt-phone { display: none; }
+  .parties-table .pt-biz { grid-column: 1 / -1; }
+  .parties-table .pt-usd, .parties-table .pt-slsh { text-align: right; }
+  .parties-table .pt-usd::before, .parties-table .pt-slsh::before, .parties-table .pt-last::before {
+    content: attr(data-label); display: block; font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .3px; }
+  .parties-table .pt-last { grid-column: 1 / -1; display: inline; color: var(--text-muted); }
+  .parties-table .pt-last::before { display: inline; margin-right: 4px; text-transform: none; letter-spacing: 0; font-size: 12px; }
+  .parties-table .pt-last + .pt-last { margin-top: -2px; }
+  .parties-table .pt-act { grid-column: 1 / -1; margin-top: 4px; }
+  .parties-table .pt-btns { justify-content: flex-start; flex-wrap: wrap; gap: 6px; }
+  .parties-table td[colspan] { grid-column: 1 / -1; }
+}
+/* Number cards: the whole amount always shows (no "$1…") — the text gets smaller and may wrap. */
+.stat__value { overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+@media (max-width: 1024px) {
+  .ph-stat { padding: 14px; gap: 8px; flex-direction: column; align-items: flex-start; }
+  .ph-stat__icon { flex-basis: 36px; width: 36px; height: 36px; }
+  .ph-stat__icon svg { width: 20px; height: 20px; }
+  .ph-stat__value { font-size: clamp(17px, 3.2vw, 26px); line-height: 1.2; white-space: nowrap; overflow: visible; text-overflow: clip; }
+  .ph-stat__label { font-size: 13px; }
+}
