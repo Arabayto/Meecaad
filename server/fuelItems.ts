@@ -5,7 +5,7 @@
 // owed to a supplier); each sale counts its cost; counts correct the quantity.
 // Every change is in the stock log and in the books (inventory account).
 
-import { HttpError, Tx, all, assertDayOpen, bad, bizScope, bool, can, cents, entryDate, first, idemKey, newId, nowIso, partyIn, paymentMethod, qty, requireBiz, round3, str, today, type Ctx } from './lib';
+import { HttpError, Tx, all, assertDayOpen, bad, bizScope, bool, can, cents, entryDate, first, idemKey, newId, nowIso, partyIn, paymentMethod, qty, rateOf, requireBiz, round3, str, today, type Ctx } from './lib';
 
 const B = 'fuel';
 const CURRENCIES = ['USD', 'SLSH'];
@@ -24,6 +24,20 @@ function costPrice(v: unknown, name = 'Cost price') {
   if (!Number.isFinite(n) || n < 0 || n > 1e11) throw bad(`${name} must be a number of cents, 0 or more`);
   return Math.round(n * 1e9) / 1e9;   // as precise as typed (fractions of a cent)
 }
+/** A cost per unit in Shillings (may have decimals, e.g. 8,123.5 a litre), or undefined when not given. */
+function costSlsh(v: unknown, name = 'Cost price'): number | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  const n = Number(String(v).replace(/,/g, ''));
+  if (!Number.isFinite(n) || n < 0 || n > 1e12) throw bad(`${name}: enter Shillings, 0 or more (for example 8,500)`);
+  return Math.round(n * 100) / 100;
+}
+/** Shillings → US cents at the rate (the books are kept in dollars). */
+async function fuelRate(ctx: Ctx) {
+  const rate = await rateOf(ctx.db, B, today());
+  if (!rate) throw bad('Set the exchange rate first (Settings): prices are in Shillings and the books are kept in dollars');
+  return rate;
+}
+const slshToCents = (sl: number, rate: number) => Math.round(((sl / rate) * 100) * 1e9) / 1e9;
 
 export async function listItems(ctx: Ctx) {
   bizScope(ctx, B);
@@ -33,16 +47,25 @@ export async function listItems(ctx: Ctx) {
     FROM fuel_items i WHERE i.business_id = ? ${manage ? '' : 'AND i.active = 1'} ORDER BY i.active DESC, i.category, i.name`, today(-30), B);
 }
 
-function fields(b: any, existing?: any) {
+async function fields(ctx: Ctx, b: any, existing?: any) {
   const name = str(b.name ?? existing?.name, 'Name', { required: true, max: 80 })!;
   const currency = String(b.currency ?? existing?.currency ?? 'USD');
   if (!CURRENCIES.includes(currency)) throw bad('Choose US dollars or Somaliland Shillings for the selling price');
+  // The cost in Shillings, when given: kept as typed, and in US cents at today's rate for the books.
+  // Unchanged Shillings keep the cost in the books as it was (a new rate alone does not revalue the stock).
+  const sl = costSlsh(b.costSlsh);
+  let cost: number, cSlsh: number | null = existing?.cost_slsh ?? null;
+  if (sl !== undefined && existing && existing.cost_slsh !== null && Math.abs(sl - existing.cost_slsh) < 0.005) cost = existing.cost_price;
+  else if (sl !== undefined) { cost = sl ? slshToCents(sl, await fuelRate(ctx)) : 0; cSlsh = sl; }
+  else if (b.costPrice !== undefined) { cost = costPrice(b.costPrice); cSlsh = null; }
+  else cost = existing?.cost_price ?? 0;
+  if (currency === 'SLSH' && !existing) await fuelRate(ctx);   // Shilling prices need a rate to be sold
   return {
     name, currency,
     category: str(b.category ?? existing?.category, 'Category', { max: 40 }) ?? '',
     unit: str(b.unit ?? existing?.unit, 'Unit', { max: 20 }) ?? 'pcs',
     price: b.price === undefined && existing && currency === existing.currency ? existing.price : sellingPrice(b.price, currency),
-    cost: b.costPrice === undefined ? (existing?.cost_price ?? 0) : costPrice(b.costPrice),
+    cost, costSlsh: cSlsh,
     track: b.trackStock === undefined ? (existing?.track_stock ?? 1) : bool(b.trackStock) ? 1 : 0,
     reorder: b.reorderLevel === undefined ? (existing?.reorder_level ?? 0) : qty(b.reorderLevel, 'Low-stock level', { min: 0 }),
     active: b.active === undefined ? (existing?.active ?? 1) : bool(b.active) ? 1 : 0,
@@ -55,13 +78,13 @@ const logRow = (tx: Tx, r: { item: string; date: string; type: string; qty: numb
 
 export async function createItem(ctx: Ctx) {
   requireBiz(ctx, B, 'stock');
-  const f = fields(ctx.body);
+  const f = await fields(ctx, ctx.body);
   if (await first(ctx.db, 'SELECT id FROM fuel_items WHERE business_id = ? AND name = ?', B, f.name)) throw new HttpError(409, 'There is already an item with this name');
   const id = newId();
   const date = today();
   const tx = new Tx(ctx.db, ctx.user);
-  tx.run(`INSERT INTO fuel_items (id, business_id, name, category, unit, price, currency, cost_price, track_stock, reorder_level, active, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, B, f.name, f.category, f.unit, f.price, f.currency, f.cost, f.track, f.reorder, f.active, ctx.user.id, nowIso());
+  tx.run(`INSERT INTO fuel_items (id, business_id, name, category, unit, price, currency, cost_price, cost_slsh, track_stock, reorder_level, active, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, B, f.name, f.category, f.unit, f.price, f.currency, f.cost, f.costSlsh, f.track, f.reorder, f.active, ctx.user.id, nowIso());
   const opening = ctx.body.openingQty === undefined || ctx.body.openingQty === '' ? 0 : qty(ctx.body.openingQty, 'Quantity in stock now', { min: 0 });
   if (opening > 0 && f.track) {
     const value = Math.round(opening * f.cost);
@@ -84,12 +107,12 @@ export async function updateItem(ctx: Ctx) {
   requireBiz(ctx, B, 'stock');
   const it = await first<any>(ctx.db, 'SELECT * FROM fuel_items WHERE id = ?', ctx.params.id);
   if (!it) throw new HttpError(404, 'Not found');
-  const f = fields(ctx.body, it);
+  const f = await fields(ctx, ctx.body, it);
   if (f.name.toLowerCase() !== it.name.toLowerCase() && await first(ctx.db, 'SELECT id FROM fuel_items WHERE business_id = ? AND name = ?', B, f.name)) throw new HttpError(409, 'There is already an item with this name');
   const date = today();
   const tx = new Tx(ctx.db, ctx.user);
-  tx.run(`UPDATE fuel_items SET name = ?, category = ?, unit = ?, price = ?, currency = ?, cost_price = ?, track_stock = ?, reorder_level = ?, active = ? WHERE id = ?`,
-    f.name, f.category, f.unit, f.price, f.currency, f.cost, f.track, f.reorder, f.active, it.id);
+  tx.run(`UPDATE fuel_items SET name = ?, category = ?, unit = ?, price = ?, currency = ?, cost_price = ?, cost_slsh = ?, track_stock = ?, reorder_level = ?, active = ? WHERE id = ?`,
+    f.name, f.category, f.unit, f.price, f.currency, f.cost, f.costSlsh, f.track, f.reorder, f.active, it.id);
   // Correcting the cost price of stock already on hand changes what that stock is worth in the books.
   const revalue = Math.round(it.stock_qty * f.cost) - Math.round(it.stock_qty * it.cost_price);
   if (f.cost !== it.cost_price && revalue !== 0 && !it.cost_price) {
@@ -105,7 +128,7 @@ export async function updateItem(ctx: Ctx) {
       [{ account: 'inventory', amount: revalue }, { account: 'stock_loss', amount: -revalue, category: 'Cost price correction' }]);
   }
   // Price changes are kept in the audit log; past sales keep the prices they were sold at.
-  tx.audit('update', 'fuel_item', it.id, B, { name: f.name, cost: { from: it.cost_price, to: f.cost }, price: { from: `${it.price} ${it.currency}`, to: `${f.price} ${f.currency}` }, active: f.active });
+  tx.audit('update', 'fuel_item', it.id, B, { name: f.name, cost: { from: it.cost_price, to: f.cost }, costSlsh: { from: it.cost_slsh, to: f.costSlsh }, price: { from: `${it.price} ${it.currency}`, to: `${f.price} ${f.currency}` }, active: f.active });
   return tx.commit(idemKey(ctx), { id: it.id });
 }
 
@@ -124,7 +147,12 @@ export async function changeStock(ctx: Ctx) {
   const logId = newId();
   if (type === 'received') {
     const q = qty(ctx.body.qty, 'Quantity received', { positive: true });
-    const unitCost = ctx.body.unitCost === undefined || ctx.body.unitCost === '' ? it.cost_price : costPrice(ctx.body.unitCost, 'Cost per unit');
+    // The cost per unit in Shillings (as typed), in US cents at today's rate for the books.
+    const inSlsh = costSlsh(ctx.body.unitCostSlsh, 'Cost per unit');
+    const rate = inSlsh !== undefined || it.cost_slsh !== null ? await rateOf(ctx.db, B, date) : null;
+    if (inSlsh !== undefined && !rate) throw bad('Set the exchange rate first (Settings): costs are in Shillings and the books are kept in dollars');
+    const unitCost = inSlsh !== undefined ? slshToCents(inSlsh, rate!) : ctx.body.unitCost === undefined || ctx.body.unitCost === '' ? it.cost_price : costPrice(ctx.body.unitCost, 'Cost per unit');
+    const unitSlsh = inSlsh ?? (it.cost_slsh !== null && rate ? (unitCost / 100) * rate : null);
     const total = Math.round(q * unitCost);
     const supplier = ctx.body.supplier ? await partyIn(ctx.db, 'supplier', ctx.body.supplier, B) : null;
     const method = ctx.body.method ? await paymentMethod(ctx.db, ctx.body.method) : null;
@@ -133,9 +161,11 @@ export async function changeStock(ctx: Ctx) {
     // New average cost (as a shop does): what is in stock and what came in, together.
     const before = Math.max(it.stock_qty, 0);
     const avg = before + q > 0.0005 ? (before * it.cost_price + total) / (before + q) : unitCost;
-    tx.run('UPDATE fuel_items SET stock_qty = ROUND(stock_qty + ?, 3), cost_price = ? WHERE id = ?', q, Math.round(avg * 1e9) / 1e9, it.id);
-    tx.run(`INSERT INTO fuel_stock_log (id, item_id, entry_date, type, qty, unit_cost, value, reason, supplier_id, method_id, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-      logId, it.id, date, 'received', q, unitCost, total, note, supplier?.id ?? null, method, ctx.user.id, nowIso());
+    const curSlsh = it.cost_slsh ?? (rate ? (it.cost_price / 100) * rate : null);
+    const avgSlsh = unitSlsh === null || curSlsh === null ? it.cost_slsh : before + q > 0.0005 ? Math.round(((before * curSlsh + q * unitSlsh) / (before + q)) * 100) / 100 : unitSlsh;
+    tx.run('UPDATE fuel_items SET stock_qty = ROUND(stock_qty + ?, 3), cost_price = ?, cost_slsh = ? WHERE id = ?', q, Math.round(avg * 1e9) / 1e9, avgSlsh, it.id);
+    tx.run(`INSERT INTO fuel_stock_log (id, item_id, entry_date, type, qty, unit_cost, unit_cost_slsh, value, reason, supplier_id, method_id, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      logId, it.id, date, 'received', q, unitCost, unitSlsh, total, note, supplier?.id ?? null, method, ctx.user.id, nowIso());
     tx.journal({ business: B, date, type: 'fuel_stock_in', refType: 'fuel_stock', refId: logId, amount: total,
       memo: `Stock received: ${q} ${it.unit} ${it.name}${supplier ? ` from ${supplier.name}` : ''}${method ? '' : supplier ? ' (owed)' : ''}${note ? ` — ${note}` : ''}` },
       [{ account: 'inventory', amount: total }, method ? { account: 'cash', amount: -total, method } : { account: 'payable', amount: -total, supplier: supplier?.id ?? null }]);

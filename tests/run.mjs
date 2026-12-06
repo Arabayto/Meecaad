@@ -1577,6 +1577,29 @@ try {
     assert.equal((await owner.get(`/sales/${s.id}`)).void_reason, 'No reason given');
   });
 
+  await step('fuel station: cost and selling price both in Shillings (books in dollars at the rate)', async () => {
+    await owner.post('/rates', { business: 'fuel', rate: 10000 });
+    const it = (await owner.post('/fuel/items', { name: 'Gas SL', category: 'Fuel', unit: 'L', currency: 'SLSH', price: 12000, costSlsh: 9500, openingQty: 100 })).id;
+    const get1 = async () => (await owner.get('/fuel/items')).find((i) => i.id === it);
+    let x = await get1();
+    assert.deepEqual([x.price, x.currency, x.cost_slsh, x.cost_price], [12000, 'SLSH', 9500, 95], '9,500 SLSH at 10,000 = 95 cents');
+    // A new rate alone does not change the cost in the books: saving the same Shillings keeps it.
+    await owner.post('/rates', { business: 'fuel', rate: 12000 });
+    await owner.ok('PATCH', `/fuel/items/${it}`, { name: 'Gas SL', costSlsh: 9500, price: 13000, currency: 'SLSH' });
+    x = await get1();
+    assert.deepEqual([x.price, x.cost_slsh, x.cost_price], [13000, 9500, 95]);
+    // Receiving 100 L at 10,500 SLSH: Shilling cost averages to 10,000; dollars at today's rate (87.5 cents).
+    const methods = await owner.get('/payment-methods').catch(() => null);
+    const method = (methods ?? []).find?.((m) => m.active)?.id ?? 'cash';
+    await owner.post(`/fuel/items/${it}/stock`, { type: 'received', qty: 100, unitCostSlsh: 10500, method });
+    x = await get1();
+    assert.equal(x.cost_slsh, 10000);
+    assert.ok(Math.abs(x.cost_price - (95 + 87.5) / 2) < 1e-6, `average cost in cents: ${x.cost_price}`);
+    const log = await owner.get(`/fuel/items/${it}/log`);
+    assert.equal(log.find((l) => l.type === 'received' && l.unit_cost_slsh === 10500)?.value, 8750, '100 × 87.5 cents');
+    assert.equal((await owner.call('POST', '/fuel/items', { name: 'Bad SL', price: 100, currency: 'SLSH', costSlsh: -1 })).status, 400);
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.

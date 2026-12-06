@@ -1,33 +1,41 @@
 // Fuel station inventory, like a normal shop's: diesel, petrol, oils, tools … as many
-// items as wanted. Each item has a COST PRICE (what one unit costs, US dollars — kept
-// as an average as stock comes in) and a SELLING PRICE (US dollars or Shillings) that
-// the sales team sells at. Receiving stock records what it cost and how it was paid.
+// items as wanted. Each item has a COST PRICE and a SELLING PRICE, both in Somaliland
+// Shillings (the cost kept as an average as stock comes in); the books underneath are in
+// dollars at the exchange rate. Receiving stock records what it cost and how it was paid.
 import { useState } from 'react';
 import { History, Package, Plus } from 'lucide-react';
-import { costText, get, money, patch, post, toCents, toCostCents } from '../api';
+import { get, money, patch, post } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
-import { CostInput, ErrorBox, Field, MoneyInput, PageHeader, PartySelect, Stat, fmtTime, useFilters, useLoad, useSubmit } from '../components/ui';
+import { ErrorBox, Field, PageHeader, PartySelect, Stat, fmtTime, useFilters, useLoad, useSubmit } from '../components/ui';
 
 const UNITS = ['L', 'pcs', 'drum', 'kg', 'bottle', 'can', 'set'];
 const CATEGORIES = ['Fuel', 'Oil', 'Tools', 'Spare parts', 'Other'];
 const n3 = (n: number) => Number(n.toFixed(3)).toLocaleString('en-US');
 /** A cost per unit in US cents (may have fractions of a cent): $0.955 */
 const unitMoney = (c: number) => (Math.abs(c - Math.round(c)) > 0.0005 ? `$${(c / 100).toFixed(3)}` : money(Math.round(c)));
-const sellText = (i: any) => (i.currency === 'USD' ? money(i.price) : `${i.price.toLocaleString('en-US')} SLSH`);
-/** Selling price in US cents (Shilling prices at the rate), or null when it cannot be worked out. */
-const sellUsd = (i: any, rate: number | null) => (i.currency === 'USD' ? i.price : rate ? (i.price / rate) * 100 : null);
+/** "8,500 SLSH" (up to 2 decimals for costs such as 8,123.5 a litre). */
+const sl = (n: number) => `${n.toLocaleString('en-US', { maximumFractionDigits: 2 })} SLSH`;
+/** Selling price in Shillings (an older dollar price at the rate), or null when it cannot be worked out. */
+const sellSlsh = (i: any, rate: number | null) => (i.currency === 'SLSH' ? i.price : rate ? Math.round((i.price / 100) * rate) : null);
+/** Cost price per unit in Shillings (as entered; an older dollar cost at the rate), or null. */
+const costSlsh = (i: any, rate: number | null): number | null => (i.cost_slsh != null ? i.cost_slsh : i.cost_price && rate ? Math.round((i.cost_price / 100) * rate * 100) / 100 : null);
+const sellText = (i: any, rate: number | null) => { const v = sellSlsh(i, rate); return v === null ? money(i.price) : sl(v); };
+const costTextSl = (i: any, rate: number | null) => { const v = costSlsh(i, rate); return v ? sl(v) : i.cost_price ? unitMoney(i.cost_price) : null; };
+/** Shillings typed in a box ("8,500.5") → a number. */
+const num = (v: string) => Number(String(v).replace(/,/g, '')) || 0;
+const slInput = (v: string) => v.replace(/[^0-9.,]/g, '');
 /** A fuel / gas type (diesel, petrol, gas …): category Fuel, or a litre item with a fuel name. */
 export const isFuelType = (i: any) => /^fuel$/i.test(i.category ?? '') || (!i.category && /diesel|petrol|benzin|gas|kerosene|naafto|batrool|gaas|jet/i.test(i.name ?? ''));
 const stockState = (i: any) => (!i.track_stock ? 'Not tracked' : i.stock_qty < 0 ? 'Below zero' : i.stock_qty === 0 ? 'Out' : i.reorder_level > 0 && i.stock_qty <= i.reorder_level ? 'Low' : 'OK');
 
-/** Margin per unit and as % of the selling price. */
+/** Margin per unit (Shillings) and as % of the selling price. */
 function Margin({ i, rate }: { i: any; rate: number | null }) {
-  const s = sellUsd(i, rate);
-  if (s === null || !i.cost_price) return <span className="muted">—</span>;
-  const m = s - i.cost_price;
-  return <span style={{ color: m < 0 ? '#b91c1c' : '#15803d' }}>{unitMoney(m)}<div className="small muted">{Math.round((m / s) * 100)}%</div></span>;
+  const s = sellSlsh(i, rate), c = costSlsh(i, rate);
+  if (s === null || !c) return <span className="muted">—</span>;
+  const m = Math.round((s - c) * 100) / 100;
+  return <span style={{ color: m < 0 ? '#b91c1c' : '#15803d' }}>{sl(m)}<div className="small muted">{Math.round((m / s) * 100)}%</div></span>;
 }
 
 export function FuelInventory() {
@@ -46,7 +54,7 @@ export function FuelInventory() {
     { key: 'active', label: 'Shown to sales', get: (i) => (i.active ? 'Yes' : 'Hidden') },
   ], (i) => `${i.name} ${i.category}`, 'Search item or category');
   const attention = allRows.filter((i) => i.active && ['Below zero', 'Out', 'Low'].includes(stockState(i))).length;
-  const needRate = allRows.some((i) => i.active && i.currency === 'SLSH') && !rate;
+  const needRate = allRows.some((i) => i.active) && !rate;
   const value = allRows.reduce((t, i) => t + (i.track_stock ? i.stock_value : 0), 0);
   const reload = () => { items.reload(); rates.reload(); };
 
@@ -54,10 +62,10 @@ export function FuelInventory() {
     <div className="module-page">
       <PageHeader icon={<Package size={22} />} title="Inventory" subtitle="Items with their cost price, selling price and stock. The sales team sells at the selling price."
         actions={<button type="button" className="btn btn-primary" onClick={() => setEdit({})}><Plus size={16} /> Add product</button>} />
-      {needRate && <div className="mc-warn">Some items are sold in Shillings, but no exchange rate is set. Sales of those items are blocked until the manager sets it (Settings).</div>}
+      {needRate && <div className="mc-warn">Prices are in Shillings, but no exchange rate is set. Sales and price changes are blocked until the manager sets it (Settings).</div>}
       <section className="stat-grid">
         <Stat label="Products" value={String(rows.filter((i) => i.active).length)} sub={rows.some((i) => !i.active) ? `${rows.filter((i) => !i.active).length} hidden` : 'all shown to sales'} />
-        <Stat label="Stock value (at cost)" value={money(value)} />
+        <Stat label="Stock value (at cost)" value={rate ? sl(Math.round((value / 100) * rate)) : money(value)} sub={rate ? money(value) : undefined} />
         <Stat label="Need attention" value={String(attention)} tone={attention ? 'red' : 'green'} sub={attention ? 'low, out or below zero' : 'stock is fine'} />
         <Stat label="Exchange rate" value={rate ? `${rate.toLocaleString('en-US')} SLSH` : 'Not set'} sub={rate ? 'for $1' : 'the manager sets it in Settings'} />
       </section>
@@ -72,9 +80,9 @@ export function FuelInventory() {
               <div key={i.id} className={`fuel-type ${st === 'Out' || st === 'Below zero' ? 'fuel-type--bad' : st === 'Low' ? 'fuel-type--low' : ''}`} style={{ opacity: i.active ? 1 : 0.55 }}>
                 <div className="fuel-type__head"><strong>{i.name}</strong>{st !== 'OK' && st !== 'Not tracked' && <StatusBadge label={st} tone={st === 'Low' ? 'yellow' : 'red'} />}{!i.active && <span className="small muted">hidden</span>}</div>
                 <div className="fuel-type__figs">
-                  <div><span>Price</span><strong>{sellText(i)}</strong><small>per {i.unit}{rate && i.currency === 'USD' ? ` · ≈ ${Math.round((i.price / 100) * rate).toLocaleString('en-US')} SLSH` : ''}</small></div>
-                  <div><span>In stock</span><strong>{i.track_stock ? `${n3(i.stock_qty)} ${i.unit}` : '—'}</strong><small>{i.track_stock ? `worth ${money(i.stock_value)} at cost` : 'not tracked'}</small></div>
-                  <div><span>Sold (30 days)</span><strong>{n3(i.sold_30d)} {i.unit}</strong><small>cost {i.cost_price ? unitMoney(i.cost_price) : 'not set'} / {i.unit}</small></div>
+                  <div><span>Price</span><strong>{sellText(i, rate)}</strong><small>per {i.unit}</small></div>
+                  <div><span>In stock</span><strong>{i.track_stock ? `${n3(i.stock_qty)} ${i.unit}` : '—'}</strong><small>{i.track_stock ? `worth ${rate ? sl(Math.round((i.stock_value / 100) * rate)) : money(i.stock_value)} at cost` : 'not tracked'}</small></div>
+                  <div><span>Sold (30 days)</span><strong>{n3(i.sold_30d)} {i.unit}</strong><small>cost {costTextSl(i, rate) ?? 'not set'} / {i.unit}</small></div>
                 </div>
                 <div className="fuel-type__actions">
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => setEdit(i)}>Change price</button>
@@ -104,11 +112,11 @@ export function FuelInventory() {
                 return (
                   <tr key={i.id} style={{ opacity: i.active ? 1 : 0.55 }}>
                     <td><strong>{i.name}</strong>{!i.active && <span className="small muted"> (hidden)</span>}<div className="small muted">{i.category || '—'} · per {i.unit}</div></td>
-                    <td className="num">{i.cost_price ? unitMoney(i.cost_price) : <span className="muted">not set</span>}</td>
-                    <td className="num"><strong>{sellText(i)}</strong>{rate && <div className="small muted">≈ {i.currency === 'USD' ? `${Math.round((i.price / 100) * rate).toLocaleString('en-US')} SLSH` : money(Math.round((i.price / rate) * 100))}</div>}</td>
+                    <td className="num">{costTextSl(i, rate) ?? <span className="muted">not set</span>}</td>
+                    <td className="num"><strong>{sellText(i, rate)}</strong></td>
                     <td className="num"><Margin i={i} rate={rate} /></td>
                     <td className="num">{i.track_stock ? <>{n3(i.stock_qty)} {i.unit}{' '}{st === 'Below zero' ? <StatusBadge label="Below zero" tone="red" /> : st === 'Out' ? <StatusBadge label="Out" tone="red" /> : st === 'Low' ? <StatusBadge label="Low" tone="yellow" /> : null}</> : <span className="muted">not tracked</span>}</td>
-                    <td className="num">{i.track_stock ? money(i.stock_value) : '—'}</td>
+                    <td className="num">{i.track_stock ? (rate ? sl(Math.round((i.stock_value / 100) * rate)) : money(i.stock_value)) : "—"}</td>
                     <td className="num">{n3(i.sold_30d)} {i.unit}</td>
                     <td>
                       <div className="row" style={{ justifyContent: 'flex-end', gap: 2, flexWrap: 'wrap' }}>
@@ -128,7 +136,7 @@ export function FuelInventory() {
         <p className="small muted" style={{ marginTop: 8 }}>Receiving stock records what it cost and how it was paid (now, or owed to a supplier) — do not also record it as an expense. Each sale counts its cost, so profit is sales − cost of goods − expenses. Changing a price never changes sales already made.</p>
       </div>
       {edit && <ItemModal item={edit} rate={rate} existing={rows} onClose={() => setEdit(null)} onDone={() => { setEdit(null); reload(); }} />}
-      {stock && <StockModal item={stock.item} type={stock.type} onClose={() => setStock(null)} onDone={() => { setStock(null); reload(); }} />}
+      {stock && <StockModal item={stock.item} type={stock.type} rate={rate} onClose={() => setStock(null)} onDone={() => { setStock(null); reload(); }} />}
       {log && (
         <Modal open onClose={() => setLog(null)} title={`${log.item.name} — stock history`} width="lg">
           <div className="table-wrap">
@@ -140,7 +148,7 @@ export function FuelInventory() {
                     <td>{{ received: 'Received', sale: 'Sold', sale_void: 'Sale cancelled', count: 'Count correction' }[r.type as string]}
                       {r.type === 'received' && (r.supplier_name || r.method_name) && <div className="small muted">{r.method_name ? `paid ${r.method_name}` : 'owed'}{r.supplier_name ? ` · ${r.supplier_name}` : ''}</div>}</td>
                     <td className="num" style={{ color: r.qty < 0 ? '#b91c1c' : '#15803d' }}>{r.qty > 0 ? '+' : ''}{n3(r.qty)} {log.item.unit}</td>
-                    <td className="num">{r.value !== null && r.value !== undefined ? money(r.value) : '—'}</td>
+                    <td className="num">{r.value !== null && r.value !== undefined ? money(r.value) : '—'}{r.unit_cost_slsh ? <div className="small muted">{sl(r.unit_cost_slsh)} / {log.item.unit}</div> : null}</td>
                     <td className="small">{r.reason}</td><td className="small">{r.created_by_name}</td></tr>
                 ))}
                 {!log.rows.length && <tr><td colSpan={6} className="muted">Nothing yet.</td></tr>}
@@ -161,20 +169,20 @@ function ItemModal(props: { item: any; rate: number | null; existing: any[]; onC
  * An ordinary product (a bottle of cooking oil, a box, a packet, a piece): name, cost price, selling price,
  * quantity available and category — nothing else. Sold by the piece, priced in dollars, stock always kept.
  */
-function ProductItemModal({ item, existing, onClose, onDone }: { item: any; rate: number | null; existing: any[]; onClose: () => void; onDone: () => void }) {
+function ProductItemModal({ item, rate, existing, onClose, onDone }: { item: any; rate: number | null; existing: any[]; onClose: () => void; onDone: () => void }) {
   const isNew = !item.id;
   const [f, setF] = useState({
-    name: item.name ?? '', category: item.category ?? '', cost: item.cost_price ? costText(item.cost_price) : '',
-    price: item.price && item.currency !== 'SLSH' ? (item.price / 100).toFixed(2) : '', qty: isNew ? '' : String(Number(item.stock_qty ?? 0)), active: Boolean(item.active ?? 1),
+    name: item.name ?? '', category: item.category ?? '', cost: String(costSlsh(item, rate) || ''),
+    price: String((item.price && sellSlsh(item, rate)) || ''), qty: isNew ? '' : String(Number(item.stock_qty ?? 0)), active: Boolean(item.active ?? 1),
   });
   const { run, busy } = useSubmit();
-  const costC = toCostCents(f.cost || 0);
-  const priceC = toCents(f.price);
+  const costS = num(f.cost);
+  const priceS = Math.round(num(f.price));
   const qtyN = Number(f.qty) || 0;
   const qtyChanged = !isNew && f.qty !== '' && Math.abs(qtyN - Number(item.stock_qty ?? 0)) > 0.0005;
   const categories = [...new Set([...CATEGORIES.filter((c) => c !== 'Fuel'), ...existing.map((i) => i.category).filter((c: string) => c && !/^fuel$/i.test(c))])];
   const save = async () => {
-    const body = { name: f.name, category: f.category, unit: isNew ? 'pcs' : item.unit, currency: 'USD', price: priceC, costPrice: costC, trackStock: true, reorderLevel: item.reorder_level ?? 0, active: f.active, ...(isNew ? { openingQty: qtyN } : {}) };
+    const body = { name: f.name, category: f.category, unit: isNew ? 'pcs' : item.unit, currency: 'SLSH', price: priceS, costSlsh: costS, trackStock: true, reorderLevel: item.reorder_level ?? 0, active: f.active, ...(isNew ? { openingQty: qtyN } : {}) };
     const ok = await run(async (key) => {
       const r = await (isNew ? post('/fuel/items', body, key) : patch(`/fuel/items/${item.id}`, body));
       if (qtyChanged) await post(`/fuel/items/${item.id}/stock`, { type: 'count', counted: qtyN, reason: 'Quantity corrected in Edit product' }, `${key}-count`);
@@ -185,12 +193,13 @@ function ProductItemModal({ item, existing, onClose, onDone }: { item: any; rate
   return (
     <Modal open onClose={onClose} title={isNew ? 'Add product' : `Edit ${item.name}`} width="md"
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy || !f.name.trim() || !(priceC > 0)} onClick={save}>Save</button></>}>
+        <button type="button" className="btn btn-primary" disabled={busy || !rate || !f.name.trim() || !(priceS > 0)} onClick={save}>Save</button></>}>
       <div className="form-stack">
+        {!rate && <div className="mc-warn">Set the exchange rate first (Settings): prices are in Shillings and the books are kept in dollars.</div>}
         <Field label="Product name"><input className="form-input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Cooking oil 3L bottle, Engine oil 1L" autoFocus /></Field>
         <div className="form-row">
-          <Field label="Cost price (each)"><CostInput value={f.cost} onChange={(v) => setF({ ...f, cost: v })} /></Field>
-          <Field label="Selling price (each)"><MoneyInput value={f.price} onChange={(v) => setF({ ...f, price: v })} /></Field>
+          <Field label="Cost price (each, SLSH)"><input className="form-input" inputMode="decimal" value={f.cost} placeholder="0" onChange={(e) => setF({ ...f, cost: slInput(e.target.value) })} /></Field>
+          <Field label="Selling price (each, SLSH)"><input className="form-input" inputMode="numeric" value={f.price} placeholder="15000" onChange={(e) => setF({ ...f, price: slInput(e.target.value) })} /></Field>
         </div>
         <div className="form-row">
           <Field label="Quantity available" hint={!isNew ? `Now ${n3(item.stock_qty)}${qtyChanged ? ' — saved as a stock count' : ''}` : undefined}>
@@ -201,7 +210,7 @@ function ProductItemModal({ item, existing, onClose, onDone }: { item: any; rate
             {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select></Field>
         </div>
-        {priceC > 0 && costC > 0 && <div className={priceC < costC ? 'mc-error' : 'mc-note'}>Profit {unitMoney(priceC - costC)} each{priceC < costC ? ' — selling below cost' : ''}</div>}
+        {priceS > 0 && costS > 0 && <div className={priceS < costS ? 'mc-error' : 'mc-note'}>Profit {sl(Math.round((priceS - costS) * 100) / 100)} each{priceS < costS ? ' — selling below cost' : ''}</div>}
         {!isNew && <label className="row"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Shown to the sales team</label>}
       </div>
     </Modal>
@@ -212,26 +221,27 @@ function ProductItemModal({ item, existing, onClose, onDone }: { item: any; rate
 function FuelTypeModal({ item, rate, existing, onClose, onDone }: { item: any; rate: number | null; existing: any[]; onClose: () => void; onDone: () => void }) {
   const isNew = !item.id;
   const [f, setF] = useState({
-    name: item.name ?? '', category: item.category ?? '', unit: item.unit ?? 'L', currency: (item.currency ?? 'USD') as 'USD' | 'SLSH',
-    cost: item.cost_price ? costText(item.cost_price) : '',
-    price: item.price ? (item.currency === 'SLSH' ? String(item.price) : (item.price / 100).toFixed(2)) : '',
+    name: item.name ?? '', category: item.category ?? '', unit: item.unit ?? 'L',
+    cost: String(costSlsh(item, rate) || ''),
+    price: String((item.price && sellSlsh(item, rate)) || ''),
     track: Boolean(item.track_stock ?? 1), openingQty: '', reorder: item.reorder_level ? String(item.reorder_level) : '', active: Boolean(item.active ?? 1),
   });
   const { run, busy } = useSubmit();
-  const costC = toCostCents(f.cost || 0);   // cents, as precise as typed
-  const priceVal = f.currency === 'USD' ? toCents(f.price) : Math.round(Number(f.price) || 0);
-  const sellC = f.currency === 'USD' ? priceVal : rate ? (priceVal / rate) * 100 : null;
-  const margin = sellC !== null && priceVal > 0 && costC > 0 ? sellC - costC : null;
+  const costS = num(f.cost);   // Shillings per unit, as typed
+  const priceVal = Math.round(num(f.price));
+  const margin = priceVal > 0 && costS > 0 ? Math.round((priceVal - costS) * 100) / 100 : null;
+  const oldCostS = costSlsh(item, rate) ?? 0;
   const categories = [...new Set([...CATEGORIES, ...existing.map((i) => i.category).filter(Boolean)])];
   const save = async () => {
-    const body = { name: f.name, category: f.category, unit: f.unit, currency: f.currency, price: priceVal, costPrice: costC, trackStock: f.track, reorderLevel: f.reorder || 0, active: f.active, ...(isNew ? { openingQty: f.openingQty || 0 } : {}) };
+    const body = { name: f.name, category: f.category, unit: f.unit, currency: 'SLSH', price: priceVal, costSlsh: costS, trackStock: f.track, reorderLevel: f.reorder || 0, active: f.active, ...(isNew ? { openingQty: f.openingQty || 0 } : {}) };
     if (await run((key) => (isNew ? post('/fuel/items', body, key) : patch(`/fuel/items/${item.id}`, body)), isNew ? 'Item added' : 'Saved')) onDone();
   };
   return (
     <Modal open onClose={onClose} title={isNew ? 'Add item' : `Edit ${item.name}`} width="lg"
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy || !f.name.trim() || !(priceVal > 0)} onClick={save}>Save</button></>}>
+        <button type="button" className="btn btn-primary" disabled={busy || !rate || !f.name.trim() || !(priceVal > 0)} onClick={save}>Save</button></>}>
       <div className="form-stack">
+        {!rate && <div className="mc-warn">Set the exchange rate first (Settings): prices are in Shillings and the books are kept in dollars.</div>}
         <div className="form-row">
           <Field label="Name"><input className="form-input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Diesel, Engine oil 20W-50" autoFocus /></Field>
           <Field label="Category"><select className="form-select" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
@@ -242,21 +252,15 @@ function FuelTypeModal({ item, rate, existing, onClose, onDone }: { item: any; r
         <div className="form-row">
           <Field label="Unit"><input className="form-input" list="fuel-units" value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} />
             <datalist id="fuel-units">{UNITS.map((u) => <option key={u} value={u} />)}</datalist></Field>
-          <Field label="Cost price (USD)" hint={`What one ${f.unit || 'unit'} costs you. Becomes an average when stock comes in at a different cost.`}>
-            <input className="form-input" inputMode="decimal" value={f.cost} placeholder="0.00" onChange={(e) => setF({ ...f, cost: e.target.value.replace(/[^0-9.]/g, '') })} />
+          <Field label="Cost price (SLSH)" hint={`What one ${f.unit || 'unit'} costs you. Becomes an average when stock comes in at a different cost.`}>
+            <input className="form-input" inputMode="decimal" value={f.cost} placeholder="0" onChange={(e) => setF({ ...f, cost: slInput(e.target.value) })} />
           </Field>
         </div>
-        <Field label="Selling price" hint={margin !== null ? `Margin ${unitMoney(margin)} per ${f.unit || 'unit'} (${Math.round((margin / (sellC as number)) * 100)}%)${f.currency === 'SLSH' && rate ? ` · ≈ ${money(Math.round(sellC as number))}` : ''}` : f.currency === 'SLSH' && !rate ? 'The manager must set the exchange rate so Shilling prices can be added up in dollars' : undefined}>
-          <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              {f.currency === 'USD' ? <MoneyInput value={f.price} onChange={(v) => setF({ ...f, price: v })} /> : <input className="form-input" inputMode="numeric" value={f.price} placeholder="15000" onChange={(e) => setF({ ...f, price: e.target.value.replace(/[^0-9]/g, '') })} />}
-            </div>
-            <button type="button" className={`btn btn-sm ${f.currency === 'USD' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setF({ ...f, currency: 'USD', price: '' })}>USD</button>
-            <button type="button" className={`btn btn-sm ${f.currency === 'SLSH' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setF({ ...f, currency: 'SLSH', price: '' })}>SLSH</button>
-          </div>
+        <Field label="Selling price (SLSH)" hint={margin !== null ? `Margin ${sl(margin)} per ${f.unit || 'unit'} (${Math.round((margin / priceVal) * 100)}%)` : undefined}>
+          <input className="form-input" inputMode="numeric" value={f.price} placeholder="15000" onChange={(e) => setF({ ...f, price: slInput(e.target.value) })} />
         </Field>
         {margin !== null && margin < 0 && <div className="mc-error">The selling price is lower than the cost price: every sale loses money.</div>}
-        {!isNew && costC !== item.cost_price && item.stock_qty !== 0 && <div className="mc-warn">Changing the cost price changes what the {n3(item.stock_qty)} {item.unit} in stock are worth. The difference is recorded.</div>}
+        {!isNew && Math.abs(costS - oldCostS) >= 0.005 && item.stock_qty !== 0 && <div className="mc-warn">Changing the cost price changes what the {n3(item.stock_qty)} {item.unit} in stock are worth. The difference is recorded.</div>}
         <label className="row"><input type="checkbox" checked={f.track} onChange={(e) => setF({ ...f, track: e.target.checked })} /> Keep track of the stock of this item</label>
         {f.track && (
           <div className="form-row">
@@ -270,23 +274,23 @@ function FuelTypeModal({ item, rate, existing, onClose, onDone }: { item: any; r
   );
 }
 
-function StockModal({ item, type, onClose, onDone }: { item: any; type: 'received' | 'count'; onClose: () => void; onDone: () => void }) {
+function StockModal({ item, type, rate, onClose, onDone }: { item: any; type: 'received' | 'count'; rate: number | null; onClose: () => void; onDone: () => void }) {
   const { activeMethods } = useAuth();
   const suppliers = useLoad(() => (type === 'received' ? get('/suppliers', { business: 'fuel' }) : Promise.resolve([])), [type]);
   const [v, setV] = useState('');
-  const [cost, setCost] = useState(item.cost_price ? String(Math.round(item.cost_price * 10) / 1000) : '');
+  const [cost, setCost] = useState(String(costSlsh(item, rate) || ''));   // Shillings per unit
   const [paid, setPaid] = useState('cash');   // a payment method, or 'owed'
   const [supplier, setSupplier] = useState('');
   const [reason, setReason] = useState('');
   const { run, busy } = useSubmit();
   const n = Number(v);
-  const costC = toCostCents(cost || 0);
-  const total = Math.round(n * costC);
+  const costS = num(cost);
+  const total = Math.round(n * costS);   // Shillings
   const diff = type === 'count' && v !== '' ? Math.round((n - item.stock_qty) * 1000) / 1000 : 0;
-  const ok = v !== '' && n >= 0 && (type === 'received' ? n > 0 && (paid !== 'owed' || supplier) : diff !== 0 && reason.trim() !== '');
+  const ok = v !== '' && n >= 0 && (type === 'received' ? n > 0 && (Boolean(rate) || !costS) && (paid !== 'owed' || supplier) : diff !== 0 && reason.trim() !== '');
   const save = async () => {
     const body = type === 'received'
-      ? { type, qty: n, unitCost: costC, reason, ...(paid === 'owed' ? { supplier } : { method: paid, supplier: supplier || undefined }) }
+      ? { type, qty: n, unitCostSlsh: costS, reason, ...(paid === 'owed' ? { supplier } : { method: paid, supplier: supplier || undefined }) }
       : { type, counted: n, reason };
     if (await run((key) => post(`/fuel/items/${item.id}/stock`, body, key), type === 'received' ? 'Stock received' : 'Stock corrected')) onDone();
   };
@@ -294,14 +298,15 @@ function StockModal({ item, type, onClose, onDone }: { item: any; type: 'receive
     <Modal open onClose={onClose} title={`${type === 'received' ? 'Receive stock' : 'Count the stock'} — ${item.name}`} width="md"
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button type="button" className="btn btn-primary" disabled={busy || !ok} onClick={save}>Save</button></>}>
       <div className="form-stack">
-        <p className="small muted" style={{ margin: 0 }}>The system has {n3(item.stock_qty)} {item.unit}{item.cost_price ? ` at ${unitMoney(item.cost_price)} each` : ''}.</p>
+        <p className="small muted" style={{ margin: 0 }}>The system has {n3(item.stock_qty)} {item.unit}{costTextSl(item, rate) ? ` at ${costTextSl(item, rate)} each` : ''}.</p>
+        {type === 'received' && !rate && <div className="mc-warn">Set the exchange rate first (Settings): costs are in Shillings and the books are kept in dollars.</div>}
         {type === 'received' ? (
           <>
             <div className="form-row">
               <Field label={`Quantity received (${item.unit})`}><input className="form-input" inputMode="decimal" value={v} autoFocus onChange={(e) => setV(e.target.value.replace(/[^0-9.]/g, ''))} /></Field>
-              <Field label={`Cost per ${item.unit} (USD)`}><input className="form-input" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value.replace(/[^0-9.]/g, ''))} /></Field>
+              <Field label={`Cost per ${item.unit} (SLSH)`}><input className="form-input" inputMode="decimal" value={cost} onChange={(e) => setCost(slInput(e.target.value))} /></Field>
             </div>
-            {n > 0 && <div className="cart-total"><span>Total cost</span><span>{money(total)}</span></div>}
+            {n > 0 && <div className="cart-total"><span>Total cost</span><span>{sl(total)}{rate ? <span className="small muted"> · {money(Math.round((total / rate) * 100))}</span> : null}</span></div>}
             <Field label="Paid with">
               <select className="form-select" value={paid} onChange={(e) => setPaid(e.target.value)}>
                 {activeMethods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
@@ -317,7 +322,7 @@ function StockModal({ item, type, onClose, onDone }: { item: any; type: 'receive
         ) : (
           <>
             <Field label={`Quantity you counted (${item.unit})`}><input className="form-input" inputMode="decimal" value={v} autoFocus onChange={(e) => setV(e.target.value.replace(/[^0-9.]/g, ''))} /></Field>
-            {v !== '' && <div className={diff === 0 ? 'mc-note' : diff < 0 ? 'mc-error' : 'mc-warn'}>{diff === 0 ? 'Matches the system.' : `${diff < 0 ? 'Missing' : 'Extra'} ${n3(Math.abs(diff))} ${item.unit}${item.cost_price ? ` (worth ${money(Math.round(Math.abs(diff) * item.cost_price))})` : ''}.`}</div>}
+            {v !== '' && <div className={diff === 0 ? 'mc-note' : diff < 0 ? 'mc-error' : 'mc-warn'}>{diff === 0 ? 'Matches the system.' : `${diff < 0 ? 'Missing' : 'Extra'} ${n3(Math.abs(diff))} ${item.unit}${costSlsh(item, rate) ? ` (worth ${sl(Math.round(Math.abs(diff) * (costSlsh(item, rate) as number)))})` : ''}.`}</div>}
             <Field label="Reason (required)"><input className="form-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. evaporation, leak, counted wrong" /></Field>
           </>
         )}
