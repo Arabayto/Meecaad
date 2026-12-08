@@ -170,6 +170,17 @@ export async function all<T = any>(db: D1Database, sql: string, ...params: unkno
   return (await db.prepare(sql).bind(...params).all<T>()).results;
 }
 export const placeholders = (list: unknown[]) => list.map(() => '?').join(',');
+/**
+ * Rows looked up by a list of ids, in parts: the database refuses a query with more than 100 values,
+ * so a long list (101 open orders, a big cart) is read 90 ids at a time. `sql` gets the "?,?,…" for
+ * each part; `before` are the values that come before the ids in the query.
+ */
+export async function allByIds<T = any>(db: D1Database, sql: (ph: string) => string, ids: unknown[], before: unknown[] = []): Promise<T[]> {
+  const unique = [...new Set(ids.map(String))];
+  const parts: Promise<T[]>[] = [];
+  for (let i = 0; i < unique.length; i += 90) { const part = unique.slice(i, i + 90); parts.push(all<T>(db, sql(placeholders(part)), ...before, ...part)); }
+  return (await Promise.all(parts)).flat();
+}
 
 /**
  * Rejects writes into a closed business day. Days are closed in order, so any

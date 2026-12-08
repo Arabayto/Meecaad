@@ -2,7 +2,7 @@
 // Every endpoint here is fixed to the restaurant business.
 
 import { prepareSale } from './ops';
-import { HttpError, Tx, all, bad, bool, first, idemKey, menuPriceCents, newId, nowIso, placeholders, qty, rateOf, requireBiz, str, today, type Ctx } from './lib';
+import { HttpError, Tx, all, allByIds, bad, bool, first, idemKey, menuPriceCents, newId, nowIso, qty, rateOf, requireBiz, str, today, type Ctx } from './lib';
 
 const R = 'restaurant';
 
@@ -39,8 +39,8 @@ export async function updateTable(ctx: Ctx) {
 async function orderItems(ctx: Ctx, list: unknown) {
   const items = Array.isArray(list) ? list : [];
   if (!items.length) throw bad('Add at least one item');
-  const menu = await all<any>(ctx.db, `SELECT id, name FROM products WHERE business_id = 'restaurant' AND kind = 'menu' AND active = 1 AND id IN (${placeholders(items)})`,
-    ...items.map((i: any) => String(i.product)));
+  const menu = await allByIds<any>(ctx.db, (ph) => `SELECT id, name FROM products WHERE business_id = 'restaurant' AND kind = 'menu' AND active = 1 AND id IN (${ph})`,
+    items.map((i: any) => String(i.product)));
   return items.map((i: any) => {
     const p = menu.find((m) => m.id === String(i.product));
     if (!p) throw bad('One of the items is not on the menu');
@@ -75,8 +75,10 @@ export async function listOrders(ctx: Ctx) {
   const orders = await all<any>(ctx.db, `SELECT o.*, t.name AS table_name, u.full_name AS created_by_name FROM open_orders o
     LEFT JOIN restaurant_tables t ON t.id = o.table_id JOIN users u ON u.id = o.created_by
     WHERE o.business_id = 'restaurant' AND o.status = 'open' ORDER BY o.created_at`);
+  // All the open orders' items in one query, however many orders are open (no list of ids: the
+  // database refuses more than 100 values in one query, which broke this past 100 open orders).
   const items = orders.length ? await all<any>(ctx.db, `SELECT i.*, p.name, p.sale_price, p.price_slsh, p.sku FROM open_order_items i JOIN products p ON p.id = i.product_id
-    WHERE i.order_id IN (${placeholders(orders)}) ORDER BY i.rowid`, ...orders.map((o) => o.id)) : [];
+    WHERE i.order_id IN (SELECT id FROM open_orders WHERE business_id = 'restaurant' AND status = 'open') ORDER BY i.rowid`) : [];
   const rate = await rateOf(ctx.db, R, today());
   for (const i of items) i.sale_price = menuPriceCents(i, rate);
   for (const o of orders) {

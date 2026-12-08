@@ -3,7 +3,7 @@
 // balanced journal entry and its audit row are saved together or not at all.
 
 import {
-  HttpError, Tx, all, assertDayOpen, bad, bizScope, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, paymentMethod, placeholders,
+  HttpError, Tx, all, allByIds, assertDayOpen, bad, bizScope, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, paymentMethod, placeholders,
   partyIn, qty, rateOf, menuPriceCents, requireBiz, round3, shillings, slshOwed, str, today, type Ctx, type Line,
 } from './lib';
 import { assertShiftCurrent } from './shifts';
@@ -76,8 +76,8 @@ export async function prepareSale(ctx: Ctx, b: any) {
   // the checks below still run in their usual order.
   const payIn = (Array.isArray(b.payments) ? b.payments : []).map((pay: any) => ({ method: pay.method, amount: cents(pay.amount, 'Payment amount') }));
   const [productsR, rateR, methodsR, customerR, dayR, shiftR] = await Promise.allSettled([
-    all<any>(ctx.db, `SELECT * FROM products WHERE business_id = ? AND active = 1 AND kind IN ('menu', 'item') AND id IN (${placeholders(items)})`,
-      business, ...items.map((i: any) => String(i.product))),
+    allByIds<any>(ctx.db, (ph) => `SELECT * FROM products WHERE business_id = ? AND active = 1 AND kind IN ('menu', 'item') AND id IN (${ph})`,
+      items.map((i: any) => String(i.product)), [business]),
     business === 'restaurant' ? rateOf(ctx.db, business, date) : Promise.resolve(null),
     all<{ id: string }>(ctx.db, 'SELECT id FROM payment_methods WHERE active = 1'),
     partyIn(ctx.db, 'customer', b.customer, business),
@@ -309,8 +309,8 @@ export async function createPurchase(ctx: Ctx) {
   await assertShiftCurrent(ctx, business);
   const items = Array.isArray(b.items) ? b.items : [];
   if (!items.length) throw bad('Add at least one item');
-  const products = await all<any>(ctx.db, `SELECT * FROM products WHERE business_id = ? AND track_stock = 1 AND deleted_at IS NULL AND id IN (${placeholders(items)})`,
-    business, ...items.map((i: any) => String(i.product)));
+  const products = await allByIds<any>(ctx.db, (ph) => `SELECT * FROM products WHERE business_id = ? AND track_stock = 1 AND deleted_at IS NULL AND id IN (${ph})`,
+    items.map((i: any) => String(i.product)), [business]);
   const tanks = business === 'fuel' ? await all<any>(ctx.db, 'SELECT * FROM fuel_tanks WHERE active = 1') : [];
   const lines = items.map((i: any) => {
     const p = products.find((x) => x.id === String(i.product));

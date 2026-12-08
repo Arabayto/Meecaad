@@ -53,19 +53,15 @@ export async function records(ctx: Ctx) {
     // Search without reading every sale: a sale number goes straight to that sale; otherwise find the
     // matching customers and products first (small lists), then only their sales through the indexes.
     const n = Number(q.replace(/^#/, ''));
-    const [custs, prods] = await Promise.all([
-      all<{ id: string }>(ctx.db, `SELECT c.id FROM customers c JOIN customer_businesses l ON l.customer_id = c.id AND l.business_id = ?
-        WHERE c.name LIKE ? OR c.phone LIKE ? LIMIT 200`, business, `%${q}%`, `%${q}%`),
-      all<{ id: string }>(ctx.db, `SELECT id FROM products WHERE business_id = ? AND name LIKE ? LIMIT 200`, business, `%${q}%`),
-    ]);
     // The matching sale ids, each part through its own index; the sales are then read by id only
     // (CROSS JOIN keeps that order, so the store's other sales are never read).
     const parts: string[] = [];
     if (Number.isInteger(n) && n > 0) { parts.push('SELECT id FROM sales WHERE business_id = ? AND number = ?'); fromArgs.push(business, n); }
-    if (custs.length) { parts.push(`SELECT id FROM sales WHERE customer_id IN (${placeholders(custs)})`); fromArgs.push(...custs.map((c) => c.id)); }
-    if (prods.length) { parts.push(`SELECT sale_id AS id FROM sale_items WHERE product_id IN (${placeholders(prods)})`); fromArgs.push(...prods.map((x) => x.id)); }
-    if (!parts.length) where.push('0');
-    else salesFrom = `(${parts.join(' UNION ')}) m CROSS JOIN sales s ON s.id = m.id`;
+    // Matching customers and products as sub-queries (not lists of ids: the database refuses more than 100 values).
+    parts.push(`SELECT id FROM sales WHERE customer_id IN (SELECT c.id FROM customers c JOIN customer_businesses l ON l.customer_id = c.id AND l.business_id = ?
+      WHERE c.name LIKE ? OR c.phone LIKE ? LIMIT 200)`); fromArgs.push(business, `%${q}%`, `%${q}%`);
+    parts.push(`SELECT sale_id AS id FROM sale_items WHERE product_id IN (SELECT id FROM products WHERE business_id = ? AND name LIKE ? LIMIT 200)`); fromArgs.push(business, `%${q}%`);
+    salesFrom = `(${parts.join(' UNION ')}) m CROSS JOIN sales s ON s.id = m.id`;
   }
   const sqlWhere = where.join(' AND ');
   const [rows, counted] = await Promise.all([

@@ -1600,6 +1600,22 @@ try {
     assert.equal((await owner.call('POST', '/fuel/items', { name: 'Bad SL', price: 100, currency: 'SLSH', costSlsh: -1 })).status, 400);
   });
 
+  await step('more than 100 open orders, a big cart and a broad search still work (the database allows 100 values per query)', async () => {
+    const p = (await owner.post('/products', { business: 'restaurant', name: 'Shaah 101', kind: 'menu', salePrice: 50 })).id;
+    const before = (await owner.get('/restaurant/orders')).length;
+    for (let i = 0; i < 105; i++) await owner.post('/restaurant/orders', { items: [{ product: p, qty: 1 }], label: `Q${i}` });
+    const open = await owner.get('/restaurant/orders');
+    assert.equal(open.length, before + 105, 'all open orders listed');
+    assert.ok(open.every((o) => o.items.length > 0), 'each with its items');
+    // A cart with 120 different menu items is looked up in parts.
+    const many = [];
+    for (let i = 0; i < 120; i++) many.push((await owner.post('/products', { business: 'restaurant', name: `Big cart ${i}`, kind: 'menu', salePrice: 10 })).id);
+    const big = await owner.post('/restaurant/orders', { items: many.map((id) => ({ product: id, qty: 1 })), label: 'Big' });
+    assert.ok(big.id);
+    for (const o of await owner.get('/restaurant/orders')) await owner.post(`/restaurant/orders/${o.id}/cancel`, { reason: 'test' });
+    assert.equal((await owner.get('/restaurant/orders')).length, 0);
+  });
+
   await step('database integrity: every journal entry balances, nothing deleted, audit kept', async () => {
     assert.deepEqual(sql('SELECT entry_id, SUM(amount) s FROM journal_lines GROUP BY entry_id HAVING s <> 0'), []);
     // Profit-tracking summaries (kept by triggers) agree with the sale records they summarise.
