@@ -58,8 +58,13 @@ export function ShiftPage() {
       <PageHeader icon={<Wallet size={22} />} title="Close my shift" subtitle={`${user?.full_name} · count the money you took and hand it over`} />
       <ErrorBox error={s.error} />
       {!d && !s.error && <PageSkeleton />}
-      {d?.owner && <div className="panel"><p className="muted">The owner does not close shifts. Your money is not drawer money. See every person's shift under Closings.</p></div>}
-      {d && !d.owner && (d.activity ? (
+      {d?.schedule?.times?.length > 0 && (
+        <div className="mc-note">
+          {d.schedule.now ? <>Now it is the <strong>{d.schedule.now}</strong> shift ({d.schedule.times.find((t: any) => t.name === d.schedule.now)?.start}–{d.schedule.times.find((t: any) => t.name === d.schedule.now)?.end}).</> : 'No shift is working at this time.'}
+          {d.schedule.started && d.schedule.started !== d.schedule.now && <> Your shift started in the <strong>{d.schedule.started}</strong> shift — close it when you hand over.</>}
+        </div>
+      )}
+      {d && (d.activity ? (
         <>
           {d.mustClose && <div className="mc-error">Your shift from {d.firstDate} is still open. Close it now — you cannot take payments or pay expenses until it is closed.</div>}
           <section className="stat-grid">
@@ -150,7 +155,7 @@ function ShiftSlip({ slip, onClose }: { slip: any; onClose: () => void }) {
           <img className="print-only print-logo" src="/logo-full.svg" alt="Meecaad" />
           <h3 style={{ margin: 0 }}>{slip.business_name} — shift closing</h3>
           <p className="small" style={{ margin: 0 }}>
-            <strong>{slip.user_name}</strong> · from {slip.first_date ?? fmtDay(slip.from_ts)} to {fmtTime(slip.closed_at)}<br />
+            <strong>{slip.user_name}</strong>{slip.shift_name ? ` · ${slip.shift_name} shift` : ""} · from {slip.first_date ?? fmtDay(slip.from_ts)} to {fmtTime(slip.closed_at)}<br />
             Paid orders: {slip.sales_count} ({money(slip.sales_total)}){slip.credit_total ? ` · on credit ${money(slip.credit_total)}` : ''} · Expenses paid: {money(slip.expenses_total)}
             {slip.start_float ? <> · Change money at start: {money(slip.start_float)}</> : null}
           </p>
@@ -223,7 +228,7 @@ function ShiftsTab({ from, to }: { from: string; to: string }) {
             {filter.shown.map((c: any) => (
               <tr key={c.id} className="tr--clickable" onClick={async () => setSlip(await get(`/shifts/${c.id}`))}>
                 <td>{fmtTime(c.closed_at)}<div className="small muted">{fmtDay(c.closed_at)}</div></td>
-                <td><strong>{c.user_name}</strong></td>
+                <td><strong>{c.user_name}</strong>{c.shift_name && <div className="small muted">{c.shift_name} shift</div>}</td>
                 <td className="num">{money(c.sales_total)}</td><td className="num">{money(c.expenses_total)}</td>
                 <td className="num">{money(c.total_expected)}</td><td className="num">{money(c.total_counted)}</td>
                 <td className="num"><Money c={c.total_difference} signed strong />{c.explanation && <div className="small muted" style={{ maxWidth: 220, whiteSpace: 'normal' }}>{c.explanation}</div>}</td>

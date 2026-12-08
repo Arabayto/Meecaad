@@ -7,6 +7,7 @@
 // named owner/manager. A person who still has an unclosed shift from an
 // earlier day cannot take or pay out money until they close it.
 
+import { shiftAt, shiftTimesOf } from './fuelShifts';
 import { HttpError, Tx, addDays, all, bad, cents, first, idemKey, newId, nowIso, placeholders, requireBiz, str, today, type Ctx } from './lib';
 
 const SHIFT_BUSINESSES = ['restaurant'];
@@ -104,20 +105,21 @@ async function unpaidOrders(db: D1Database, business: string) {
 export async function myShift(ctx: Ctx) {
   const business = shiftBusiness(ctx.url.searchParams.get('business'));
   requireBiz(ctx, business, 'sell');
-  if (ctx.user.owner) return { owner: true };
-  const [shift, unpaid, people, recent] = await Promise.all([
+  const [shift, unpaid, people, recent, times] = await Promise.all([
     openShift(ctx.db, business, ctx.user.id), unpaidOrders(ctx.db, business), receivers(ctx.db, business),
     all(ctx.db, `SELECT s.*, h.full_name AS handed_to_name FROM shift_closings s JOIN users h ON h.id = s.handed_to
                  WHERE s.business_id = ? AND s.user_id = ? ORDER BY s.closed_at DESC LIMIT 10`, business, ctx.user.id),
+    shiftTimesOf(ctx.db, business),
   ]);
-  return { ...shift, mustClose: Boolean(shift.firstDate && shift.firstDate < today()), unpaid, receivers: people, recent };
+  // The Admin's schedule: which shift it is now, and which one this person's work started in.
+  const schedule = { times, now: shiftAt(times)?.name ?? null, started: shift.startedAt ? shiftAt(times, Date.parse(shift.startedAt))?.name ?? null : null };
+  return { ...shift, schedule, mustClose: Boolean(shift.firstDate && shift.firstDate < today()), unpaid, receivers: people, recent };
 }
 
 export async function closeShift(ctx: Ctx) {
   const b = ctx.body;
   const business = shiftBusiness(b.business);
-  requireBiz(ctx, business, 'sell');
-  if (ctx.user.owner) throw bad('The owner does not close shifts');
+  requireBiz(ctx, business, 'sell');   // Sales, the Branch Admin and the Super Admin each close their own shift
   const shift = await openShift(ctx.db, business, ctx.user.id);
   if (!shift.activity) throw bad('Nothing to close: you have not recorded any money since your last closing');
   const people = await receivers(ctx.db, business);
@@ -136,15 +138,16 @@ export async function closeShift(ctx: Ctx) {
   const anyDiff = shift.lines.some((l) => l.difference !== 0);
   const explanation = str(b.explanation, 'Explanation', { max: 500 });
   if (anyDiff && !explanation) throw bad('What you counted does not match what is expected. Explain the difference before closing.');
-  const unpaid = await unpaidOrders(ctx.db, business);
+  const [unpaid, times] = await Promise.all([unpaidOrders(ctx.db, business), shiftTimesOf(ctx.db, business)]);
+  const shiftName = times.length ? shiftAt(times, shift.startedAt ? Date.parse(shift.startedAt) : Date.now())?.name ?? null : null;
   const id = newId();
   const closedAt = nowIso();
   const tx = new Tx(ctx.db, ctx.user);
   tx.run(`INSERT INTO shift_closings (id, business_id, user_id, from_ts, to_ts, first_date, sales_count, sales_total, credit_total, expenses_total, start_float,
-            total_expected, total_counted, total_difference, explanation, handed_to, unpaid_orders, unpaid_total, closed_by, closed_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            total_expected, total_counted, total_difference, explanation, handed_to, unpaid_orders, unpaid_total, closed_by, closed_at, shift_name)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, business, ctx.user.id, shift.from, closedAt, shift.firstDate, shift.sales.count, shift.sales.total, shift.sales.credit, shift.expenses, startFloat,
-    expected, total, total - expected, explanation, handedTo.id, unpaid.count, unpaid.total, ctx.user.id, closedAt);
+    expected, total, total - expected, explanation, handedTo.id, unpaid.count, unpaid.total, ctx.user.id, closedAt, shiftName);
   for (const l of shift.lines) {
     tx.run(`INSERT INTO shift_closing_lines (id, closing_id, method_id, sales_in, collections, expenses_out, other, expected, counted, difference) VALUES (?,?,?,?,?,?,?,?,?,?)`,
       newId(), id, l.method_id, l.sales_in, l.collections, l.expenses_out, l.other, l.expected, l.counted, l.difference);

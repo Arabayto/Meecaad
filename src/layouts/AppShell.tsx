@@ -17,7 +17,7 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
   restaurant: [
     { label: 'Dashboard', path: '/', icon: Home, perms: ['reports'] },
     { label: 'Point of Sale', path: '/pos', icon: ShoppingCart, perms: ['sell'] },   // orders, payment and sales history on one page
-    { label: 'Close My Shift', path: '/shift', icon: Wallet, perms: ['sell'], notOwner: true },   // the owner has no shift
+    { label: 'Close My Shift', path: '/shift', icon: Wallet, perms: ['sell'] },   // everyone who sells, the Super Admin too
     { label: 'Menu', path: '/menu', icon: Coffee, perms: ['catalog'] },
     { label: 'Expenses', path: '/expenses', icon: ShoppingBag, perms: ['expense'] },
     { label: 'Customers & Debts', path: '/customers', icon: UserCheck, perms: ['sell', 'reports'] },

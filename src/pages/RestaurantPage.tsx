@@ -7,7 +7,7 @@ import { fromCents, get, money, num, patch, post, toCents } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { Modal } from '../components/Modal';
 import { SaleReceipt } from '../components/Receipt';
-import { ErrorBox, Field, MoneyInput, PartySelect, PaymentsEditor, ReasonModal, useLoad, usePolling, useSubmit, type PayLine } from '../components/ui';
+import { ErrorBox, Field, MoneyInput, PaymentsEditor, ReasonModal, useLoad, usePolling, useSubmit, type PayLine } from '../components/ui';
 import { SalesPage } from './SalesPage';
 
 // A picture for items that have none yet, guessed from the name.
@@ -59,7 +59,6 @@ export function RestaurantPOS() {
   const products = useLoad(() => get('/products', { business: 'restaurant' }), []);
   const tables = useLoad(() => get('/restaurant/tables'), []);
   const orders = useLoad(() => get('/restaurant/orders'), []);
-  const customers = useLoad(() => get('/customers', { business: 'restaurant' }), []);
   usePolling(orders.reload, 10000);
 
   // The new order being taken (kept on this device if the page reloads) …
@@ -74,12 +73,11 @@ export function RestaurantPOS() {
 
   // Payment: one tap on the method; discount, split and cash-given only when needed.
   const [method, setMethod] = useState('cash');
-  const [customer, setCustomer] = useState('');
   const [discount, setDiscount] = useState('');
   const [showDiscount, setShowDiscount] = useState(false);
   const [split, setSplit] = useState<PayLine[] | null>(null);
   const [given, setGiven] = useState('');
-  const resetPay = () => { setMethod('cash'); setCustomer(''); setDiscount(''); setShowDiscount(false); setSplit(null); setGiven(''); };
+  const resetPay = () => { setMethod('cash'); setDiscount(''); setShowDiscount(false); setSplit(null); setGiven(''); };
 
   // Categories: several can be chosen; tap again to remove one. None chosen = the whole menu.
   const [cats, setCats] = useState<string[]>([]);
@@ -166,8 +164,11 @@ export function RestaurantPOS() {
 
   const items = () => chosenAll.map((p: any) => ({ product: p.id, qty: cur.lines[p.id] }));
   const ticketOf = (number: number | undefined, d: Draft) => ({ number, table: tableName(d.table), label: [hasTakeaway(d.lines) ? 'TAKEAWAY (Safari)' : '', d.label].filter(Boolean).join(' · '), note: d.note, items: chosen.map((p: any) => ({ name: p.name, qty: d.lines[p.id] })) });
-  const finished = () => { resetPay(); orders.reload(); tables.reload(); customers.reload(); setSaved((n) => n + 1); };
-  const pay = { date: today, customer: customer || undefined, discount: discountCents, discountSlsh: rate ? Number(discount.replace(/,/g, '')) || 0 : undefined, payments: payments.map((p) => ({ method: p.method, amount: toCents(p.amount) })) };
+  const finished = () => { resetPay(); orders.reload(); tables.reload(); setSaved((n) => n + 1); };
+  // The customer's name is typed freely (or left empty). Only a debt needs one: the server then uses
+  // the restaurant customer with that name, or adds them.
+  const customerName = cur.label.trim();
+  const pay = { date: today, customerName: unpaid > 0 ? customerName : undefined, discount: discountCents, discountSlsh: rate ? Number(discount.replace(/,/g, '')) || 0 : undefined, payments: payments.map((p) => ({ method: p.method, amount: toCents(p.amount) })) };
 
   const payNow = async () => {
     const r: any = await run((key) => (order
@@ -199,7 +200,7 @@ export function RestaurantPOS() {
   // Shillings side by side (price × quantity), when every open order has its Shilling prices.
   const openTotalSl = open.length && open.every((o: any) => o.total_slsh != null) ? open.reduce((s: number, o: any) => s + o.total_slsh, 0) : null;
   const freeTables = (tables.data ?? []).filter((t: any) => t.active && (!t.order_id || t.order_id === openId));
-  const blocked = busy || !chosen.length || unpaid < 0 || (unpaid > 0 && !customer);
+  const blocked = busy || !chosen.length || unpaid < 0 || (unpaid > 0 && !customerName);
 
   return (
     <div className="module-page">
@@ -321,7 +322,7 @@ export function RestaurantPOS() {
                   {freeTables.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}
                 </select>
               </Field>
-              <Field label="Name"><input className="form-input" value={cur.label} onChange={(e) => setCur((c) => ({ ...c, label: e.target.value }))} placeholder="e.g. Ali, takeaway" /></Field>
+              <Field label="Customer name (optional)"><input className="form-input" value={cur.label} maxLength={60} onChange={(e) => setCur((c) => ({ ...c, label: e.target.value }))} placeholder="Type any name, or leave empty" /></Field>
             </div>
             <Field label="Note"><input className="form-input" value={cur.note} onChange={(e) => setCur((c) => ({ ...c, note: e.target.value }))} placeholder="e.g. no sugar in 2 teas" /></Field>
           </details>
@@ -347,8 +348,8 @@ export function RestaurantPOS() {
                 </div>
               )}
               {unpaid > 0 && (
-                <Field label={method === 'credit' && !split ? 'Customer who owes it' : `Customer who owes ${money(unpaid)}`}>
-                  <PartySelect kind="customers" value={customer} onChange={setCustomer} items={customers.data ?? []} onCreated={customers.reload} placeholder="Choose the customer…" />
+                <Field label={method === 'credit' && !split ? 'Customer name (who owes it)' : `Customer name (owes ${money(unpaid)})`} hint={customerName ? undefined : 'A debt needs a name: type any name.'}>
+                  <input className="form-input" value={cur.label} maxLength={60} onChange={(e) => setCur((c) => ({ ...c, label: e.target.value }))} placeholder="Type the customer's name" />
                 </Field>
               )}
               {unpaid < 0 && <div className="mc-error">Payments are more than the total. Enter only the amount kept.</div>}

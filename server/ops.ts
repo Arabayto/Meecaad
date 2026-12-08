@@ -3,7 +3,7 @@
 // balanced journal entry and its audit row are saved together or not at all.
 
 import {
-  HttpError, Tx, all, allByIds, assertDayOpen, bad, bizScope, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, paymentMethod, placeholders,
+  HttpError, Tx, all, allByIds, assertDayOpen, seesMoney, bad, bizScope, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, paymentMethod, placeholders,
   partyIn, qty, rateOf, menuPriceCents, requireBiz, round3, shillings, slshOwed, str, today, type Ctx, type Line,
 } from './lib';
 import { assertShiftCurrent } from './shifts';
@@ -449,10 +449,14 @@ async function addExpense(ctx: Ctx, tx: Tx, business: string, date: string, b: a
 export async function listExpenses(ctx: Ctx) {
   const scope = bizScope(ctx, ctx.url.searchParams.get('business'), 'expense');
   const { from, to } = dateRange(ctx);
+  // Fuel station Sales see only the expenses they recorded themselves (not the station's spending).
+  const own = scope.filter((b) => !seesMoney(ctx.user, b));
+  const mine = own.length ? `AND (e.business_id NOT IN (${placeholders(own)}) OR e.created_by = ?)` : '';
   return all(ctx.db,
     `SELECT e.*, pm.name AS method_name, s.name AS supplier_name, u.full_name AS created_by_name
      FROM expenses e LEFT JOIN payment_methods pm ON pm.id = e.method_id LEFT JOIN suppliers s ON s.id = e.supplier_id JOIN users u ON u.id = e.created_by
-     WHERE e.business_id IN (${placeholders(scope)}) AND e.entry_date BETWEEN ? AND ? ORDER BY e.entry_date DESC, e.created_at DESC LIMIT 500`, ...scope, from, to);
+     WHERE e.business_id IN (${placeholders(scope)}) AND e.entry_date BETWEEN ? AND ? ${mine} ORDER BY e.entry_date DESC, e.created_at DESC LIMIT 500`,
+    ...scope, from, to, ...(own.length ? [...own, ctx.user.id] : []));
 }
 
 export async function voidExpense(ctx: Ctx) {
@@ -502,7 +506,7 @@ export async function createMovement(ctx: Ctx) {
     customer = await partyIn(ctx.db, 'customer', b.customer, business);
     if (!customer) throw bad('Choose the customer');
     const owed = await customerBalance(ctx.db, business, customer.id);
-    if (amount > owed) throw bad(`${customer.name} owes only ${(owed / 100).toFixed(2)} to this business`);
+    if (amount > owed) throw bad(seesMoney(ctx.user, business) ? `${customer.name} owes only ${(owed / 100).toFixed(2)} to this business` : `This is more than ${customer.name} owes. Check the amount with the manager.`);
     tx.journal({ ...head, memo: `Debt payment from ${customer.name}${note ? ` — ${note}` : ''}` },
       [{ account: 'cash', amount, method }, { account: 'receivable', amount: -amount, customer: customer.id }]);
   } else {
@@ -574,7 +578,7 @@ async function slshPayment(ctx: Ctx, business: string) {
   if (!customer) throw bad('Choose the customer');
   const amount = shillings(b.amount, 'Amount');
   const owed = await slshOwed(ctx.db, business, customer.id);
-  if (amount > owed) throw bad(`${customer.name} owes only ${owed.toLocaleString('en-US')} SLSH to this business`);
+  if (amount > owed) throw bad(seesMoney(ctx.user, business) ? `${customer.name} owes only ${owed.toLocaleString('en-US')} SLSH to this business` : `This is more than ${customer.name} owes. Check the amount with the manager.`);
   const method = await paymentMethod(ctx.db, b.method);
   const id = newId();
   const tx = new Tx(ctx.db, ctx.user);

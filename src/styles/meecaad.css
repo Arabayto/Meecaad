@@ -544,3 +544,15 @@
   .ph-stat__value { font-size: clamp(17px, 3.2vw, 26px); line-height: 1.2; white-space: nowrap; overflow: visible; text-overflow: clip; }
   .ph-stat__label { font-size: 13px; }
 }
+
+/* Shift times editor: name · starts · ends · length · remove; stacks on phones. */
+.shift-times { display: grid; gap: 8px; }
+.shift-times__head, .shift-times__row { display: grid; grid-template-columns: minmax(110px, 1fr) 140px 140px 90px 36px; gap: 8px; align-items: center; }
+.shift-times__len { font-weight: 600; font-size: 14px; }
+@media (max-width: 640px) {
+  .shift-times__head { display: none; }
+  .shift-times__row { grid-template-columns: 1fr 1fr 36px; padding: 10px; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; }
+  .shift-times__row > input:first-child { grid-column: 1 / 3; }
+  .shift-times__row > button { grid-column: 3; grid-row: 1; }
+  .shift-times__len { grid-column: 1 / -1; }
+}

@@ -5,7 +5,7 @@
 // owed to a supplier); each sale counts its cost; counts correct the quantity.
 // Every change is in the stock log and in the books (inventory account).
 
-import { HttpError, Tx, all, assertDayOpen, bad, bizScope, bool, can, cents, entryDate, first, idemKey, newId, nowIso, partyIn, paymentMethod, qty, rateOf, requireBiz, round3, str, today, type Ctx } from './lib';
+import { HttpError, Tx, all, assertDayOpen, bad, bizScope, bool, can, cents, entryDate, first, idemKey, newId, nowIso, partyIn, paymentMethod, qty, rateOf, requireBiz, round3, seesMoney, str, today, type Ctx } from './lib';
 
 const B = 'fuel';
 const CURRENCIES = ['USD', 'SLSH'];
@@ -42,9 +42,12 @@ const slshToCents = (sl: number, rate: number) => Math.round(((sl / rate) * 100)
 export async function listItems(ctx: Ctx) {
   bizScope(ctx, B);
   const manage = can(ctx.user, 'stock', B);
-  return all(ctx.db, `SELECT i.*, ROUND(i.stock_qty * i.cost_price) AS stock_value,
+  const rows = await all<any>(ctx.db, `SELECT i.*, ROUND(i.stock_qty * i.cost_price) AS stock_value,
       (SELECT COALESCE(SUM(-l.qty), 0) FROM fuel_stock_log l WHERE l.item_id = i.id AND l.type IN ('sale', 'sale_void') AND l.entry_date >= ?) AS sold_30d
     FROM fuel_items i WHERE i.business_id = ? ${manage ? '' : 'AND i.active = 1'} ORDER BY i.active DESC, i.category, i.name`, today(-30), B);
+  // Sales see what to charge (the selling price), never what the stock cost or is worth.
+  if (!seesMoney(ctx.user, B)) for (const r of rows) { r.cost_price = null; r.cost_slsh = null; r.stock_value = null; }
+  return rows;
 }
 
 async function fields(ctx: Ctx, b: any, existing?: any) {
@@ -77,7 +80,7 @@ const logRow = (tx: Tx, r: { item: string; date: string; type: string; qty: numb
     newId(), r.item, r.date, r.type, r.qty, r.unitCost ?? null, r.value ?? null, r.reason ?? null, r.supplier ?? null, r.method ?? null, r.ref ?? null, r.user, nowIso());
 
 export async function createItem(ctx: Ctx) {
-  requireBiz(ctx, B, 'stock');
+  requireBiz(ctx, B, 'catalog');   // prices: the Branch Admin and the Super Admin only
   const f = await fields(ctx, ctx.body);
   if (await first(ctx.db, 'SELECT id FROM fuel_items WHERE business_id = ? AND name = ?', B, f.name)) throw new HttpError(409, 'There is already an item with this name');
   const id = newId();
@@ -104,7 +107,7 @@ export async function createItem(ctx: Ctx) {
 }
 
 export async function updateItem(ctx: Ctx) {
-  requireBiz(ctx, B, 'stock');
+  requireBiz(ctx, B, 'catalog');   // prices: the Branch Admin and the Super Admin only
   const it = await first<any>(ctx.db, 'SELECT * FROM fuel_items WHERE id = ?', ctx.params.id);
   if (!it) throw new HttpError(404, 'Not found');
   const f = await fields(ctx, ctx.body, it);

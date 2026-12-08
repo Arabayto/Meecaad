@@ -35,6 +35,28 @@ export async function updateTable(ctx: Ctx) {
   return tx.commit(null, { id: t.id });
 }
 
+// ── Customer name typed at the till ─────────────────────────────
+/**
+ * The till has no list of customers to choose from: staff type any name, or none. Only a
+ * debt (part of the bill not paid) needs a customer, so then the typed name is looked up
+ * in the restaurant's customers (same name, any capitals) and added when it is new.
+ */
+async function customerFromName(ctx: Ctx, pay: any) {
+  if (!pay || pay.customer || !pay.customerName) return pay;
+  const name = str(pay.customerName, 'Customer name', { max: 120 });
+  if (!name) return pay;
+  const found = await first<{ id: string }>(ctx.db, `SELECT c.id FROM customers c JOIN customer_businesses l ON l.customer_id = c.id AND l.business_id = ?
+    WHERE c.active = 1 AND c.deleted_at IS NULL AND LOWER(TRIM(c.name)) = LOWER(?) ORDER BY c.created_at LIMIT 1`, R, name);
+  if (found) return { ...pay, customer: found.id };
+  const id = newId();
+  const tx = new Tx(ctx.db, ctx.user);
+  tx.run('INSERT INTO customers (id, name, created_at, created_by) VALUES (?,?,?,?)', id, name, nowIso(), ctx.user.id);
+  tx.run('INSERT INTO customer_businesses (customer_id, business_id) VALUES (?,?)', id, R);
+  tx.audit('create', 'customer', id, R, { name, from: 'till' });
+  await tx.commit(null, { id });
+  return { ...pay, customer: id };
+}
+
 // ── Open orders ─────────────────────────────────────────────────
 async function orderItems(ctx: Ctx, list: unknown) {
   const items = Array.isArray(list) ? list : [];
@@ -96,7 +118,7 @@ export async function listOrders(ctx: Ctx) {
 export async function createOrder(ctx: Ctx) {
   requireBiz(ctx, R, 'sell');
   const items = await orderItems(ctx, ctx.body.items);
-  const pay = ctx.body.pay && typeof ctx.body.pay === 'object' ? ctx.body.pay : null;
+  const pay = ctx.body.pay && typeof ctx.body.pay === 'object' ? await customerFromName(ctx, ctx.body.pay) : null;
   // Paid at once, the order never holds the table; otherwise the table must be free.
   const table = pay ? await tableById(ctx, ctx.body.table) : await tableFree(ctx, ctx.body.table);
   const label = str(ctx.body.label, 'Name', { max: 60 });   // optional: table or name; every order has a number
@@ -164,7 +186,7 @@ export async function payOrder(ctx: Ctx) {
   const items = changed ? changed.map((i) => ({ product: i.product, qty: i.qty }))
     : await all<any>(ctx.db, 'SELECT product_id AS product, qty FROM open_order_items WHERE order_id = ?', o.id);
   const { tx, id } = await prepareSale(ctx, {
-    ...ctx.body, business: R, items,
+    ...(await customerFromName(ctx, ctx.body)), business: R, items,
     note: [o.label, o.note, ctx.body.note].filter(Boolean).join(' · ') || null,
   });
   if (changed) {

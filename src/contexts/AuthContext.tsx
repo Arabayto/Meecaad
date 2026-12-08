@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { clearPageCache, get, post, setUnauthorizedHandler } from '../api';
+import { ApiError, clearPageCache, get, post, setUnauthorizedHandler } from '../api';
 
 export type Perm = 'sell' | 'stock' | 'fuel' | 'purchase' | 'expense' | 'close' | 'void' | 'catalog' | 'reports' | 'users' | 'team';
 export type BizRole = 'manager' | 'cashier' | 'staff';
@@ -22,8 +22,8 @@ export const BIZ_ROLE_PERMS: Record<BizRole, Record<string, Perm[]>> = {
     fuel: ['fuel', 'stock', 'purchase', 'expense', 'void', 'catalog', 'reports', 'team'],
   },
   // Sales: sells, records small expenses, keeps the shelf / fuel stock, checks the day's money (Xisaab Xidh in the store).
-  staff: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'stock', 'expense'] },
-  cashier: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'stock', 'expense'] },   // old name of Sales
+  staff: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'expense'] },
+  cashier: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'expense'] },   // old name of Sales
 };
 export const ROLE_LABELS: Record<string, string> = { owner: 'Super Admin', manager: 'Branch Admin', cashier: 'Sales', staff: 'Sales' };
 export const PORTALS: Record<PortalId, { name: string; short: string }> = {
@@ -56,6 +56,10 @@ interface AuthValue {
   setup: (fullName: string, username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   reload: () => Promise<void>;
+  /** The server could not be reached at start-up (no connection, too slow): not the same as being signed out. */
+  connectionError: string | null;
+  /** Try to reach the server again (start-up). */
+  retry: () => void;
 }
 
 const Ctx = createContext<AuthValue | null>(null);
@@ -68,6 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [methods, setMethods] = useState<Method[]>([]);
   const [today, setToday] = useState('');
+  const [connectionError, setConnectionError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     const boot = await get('/bootstrap');
@@ -77,13 +82,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToday(boot.today);
   }, []);
 
-  useEffect(() => {
-    setUnauthorizedHandler(() => { clearPageCache(); setUser(null); });
+  // Start-up: who is signed in. A failed connection (mobile data dropping, too slow) is NOT taken as
+  // "signed out" — that sent people to the login page while their session was fine, and they then
+  // struggled to sign in on the same bad connection. They get "Cannot reach Meecaad" and a retry instead.
+  const start = useCallback(() => {
+    setLoading(true);
+    setConnectionError(null);
     get('/auth/me')
-      .then(async (r) => { setSetupRequired(r.setupRequired); if (r.user) await reload(); })
-      .catch(() => setUser(null))
+      .then(async (r) => { setSetupRequired(r.setupRequired); if (r.user) await reload(); else setUser(null); })
+      .catch((e) => {
+        if (e instanceof ApiError && (e.status === 0 || e.status >= 500)) setConnectionError(e.message);
+        else setUser(null);
+      })
       .finally(() => setLoading(false));
   }, [reload]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => { clearPageCache(); setUser(null); });
+    start();
+  }, [start]);
+
+  // Back online after failing to connect: try again by itself.
+  useEffect(() => {
+    if (!connectionError) return;
+    const again = () => start();
+    window.addEventListener('online', again);
+    const t = window.setTimeout(again, 10_000);
+    return () => { window.removeEventListener('online', again); window.clearTimeout(t); };
+  }, [connectionError, start]);
 
   const canIn = useCallback((perm: Perm, business: string) => {
     if (!user) return false;
@@ -104,6 +130,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setup: async (fullName, username, password) => { await post('/auth/setup', { fullName, username, password }); setSetupRequired(false); await reload(); },
     logout: async () => { await post('/auth/logout').catch(() => null); clearPageCache(); setUser(null); },
     reload,
+    connectionError,
+    retry: start,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -8,7 +8,12 @@ const COOKIE = 'mc_session';
 const SESSION_DAYS = 7;                    // a session ends after 7 days at most…
 const IDLE_HOURS = 12;                     // …or after 12 hours without use
 const TOUCH_MINUTES = 10;                  // how often "last used" is written (keeps writes low)
-const IP_FAILS = 20;                       // failed sign-ins from one address in 15 minutes before it is slowed down
+// Wrong passwords are counted per address AND username. On mobile data the operator puts many phones
+// behind one shared internet address (carrier NAT), so a limit per address alone blocked everyone on
+// that network at once (while Wi-Fi, with its own address, still worked). The per-address limit stays
+// only as a much higher ceiling against someone trying many accounts.
+const IP_USER_FAILS = 10;                   // wrong passwords for one username from one address in 15 minutes
+const IP_FAILS = 150;                       // wrong passwords for any usernames from one address in 15 minutes
 const ITERATIONS = 100_000;
 const BIZ_ROLES: BizRole[] = ['manager', 'cashier', 'staff'];
 
@@ -148,8 +153,10 @@ export async function login(db: D1Database, req: Request, body: any) {
   const ip = clientIp(req);
   const since = new Date(Date.now() - 15 * 60_000).toISOString();
   // One address trying many passwords (or many usernames) is slowed down.
-  const recent = await first<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM login_attempts WHERE ip = ? AND created_at > ? AND ok = 0', ip, since);
-  if ((recent?.n ?? 0) >= IP_FAILS) throw new HttpError(429, 'Too many wrong attempts from this device. Try again in 15 minutes.');
+  const recent = await first<{ all_: number; mine: number }>(db, `SELECT COUNT(*) AS all_, COALESCE(SUM(username = ?), 0) AS mine
+    FROM login_attempts WHERE ip = ? AND created_at > ? AND ok = 0`, username, ip, since);
+  if ((recent?.mine ?? 0) >= IP_USER_FAILS) throw new HttpError(429, `Too many wrong passwords for ${username || 'this username'}. Wait 15 minutes, or ask the owner to reset the password.`);
+  if ((recent?.all_ ?? 0) >= IP_FAILS) throw new HttpError(429, 'Too many wrong attempts from this network. Try again in 15 minutes.');
   const attempt = (ok: 0 | 1) => db.prepare('INSERT INTO login_attempts (ip, username, ok, created_at) VALUES (?,?,?,?)').bind(ip, username, ok, nowIso());
   const u = await first<any>(db, 'SELECT * FROM users WHERE username = ?', username);
   const fail = () => new HttpError(401, 'Wrong username or password');

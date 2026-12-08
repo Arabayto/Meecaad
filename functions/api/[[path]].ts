@@ -115,6 +115,8 @@ const routes: [string, string, Handler, Perm | ''][] = [
   ['PATCH', '/expense-categories/:id', fuelItems.updateCategory, ''],
   ['GET', '/fuel/shift-times', fuelShifts.getShiftTimes, ''],
   ['POST', '/fuel/shift-times', fuelShifts.setShiftTimes, ''],
+  ['GET', '/shift-times', fuelShifts.getShiftTimes, ''],     // ?business=restaurant (or fuel)
+  ['POST', '/shift-times', fuelShifts.setShiftTimes, ''],
   ['GET', '/rates', fuel.getRates, ''],
   ['POST', '/rates', fuel.setRate, ''],
   ['POST', '/fuel/shifts', fuel.createShift, ''],

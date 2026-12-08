@@ -559,11 +559,11 @@ try {
     await owner.post('/period-locks', { business: 'restaurant', period: String(y - 1) });
   });
 
-  await step('security: owner has no shift, passwords, sessions, sign-in limits, users & roles', async () => {
-    // The owner's money is not drawer money.
-    assert.equal((await owner.get('/shifts/mine?business=restaurant')).owner, true);
-    assert.equal((await owner.call('POST', '/shifts/close', { business: 'restaurant', counted: {} })).status, 400);
-    assert.ok(!(await owner.get('/shifts/open?business=restaurant')).some((o) => o.user_name === 'Owner'));
+  await step('security: owner may work a shift, passwords, sessions, sign-in limits, users & roles', async () => {
+    // The Super Admin can have a shift like anyone who sells (closing it is not forced on them).
+    const mine = await owner.get('/shifts/mine?business=restaurant');
+    assert.ok(Array.isArray(mine.lines) && mine.owner === undefined, 'the owner gets a shift');
+    assert.equal((await owner.call('POST', '/shifts/close', { business: 'restaurant', counted: {} })).status, 400, 'a closing needs the counted money');
     // Passwords.
     for (const [password, why] of [['short1', 'too short'], ['onlyletters', 'no numbers'], ['password123', 'common'], ['weakuser12', 'contains username']]) {
       const r = await owner.call('POST', '/users', { fullName: 'Weak', username: 'weakuser', password, access: { restaurant: 'staff' } });
@@ -612,9 +612,16 @@ try {
     assert.equal((await owner.call('PATCH', `/users/${me}`, { active: false })).status, 400);
     // One address guessing many passwords (even for different usernames) is slowed down.
     const g = client();
-    let limited = false;
-    for (let i = 0; i < 25 && !limited; i++) limited = (await g.call('POST', '/auth/login', { username: `guess${i}`, password: 'x1234567' })).status === 429;
-    assert.ok(limited, 'too many failures from one device');
+    // Wrong passwords are limited per address and username: many people behind one mobile-data address
+    // (carrier NAT) are not all blocked because one of them keeps guessing.
+    let limited = 0;
+    for (let i = 0; i < 12 && !limited; i++) if ((await g.call('POST', '/auth/login', { username: 'guessme', password: 'x1234567' })).status === 429) limited = i;
+    assert.ok(limited >= 10, `one username guessed from one address is limited after 10 (${limited})`);
+    const other = client();
+    assert.equal((await other.call('POST', '/auth/login', { username: 'guessother', password: 'x1234567' })).status, 401, 'another person on the same address can still try');
+    let spray = false;
+    for (let i = 0; i < 160 && !spray; i++) spray = (await g.call('POST', '/auth/login', { username: `guess${i}`, password: 'x1234567' })).status === 429;
+    assert.ok(spray, 'many usernames from one address are still limited');
     sql(`DELETE FROM login_attempts`);   // let the rest of the run sign in again
   });
 
@@ -651,7 +658,6 @@ try {
     const info = await fc.get('/fuel/current');
     assert.equal(info.mine, null);
     assert.ok(info.suggested && info.times.length === 3, 'the shift whose time it is now (Hargeisa) is suggested');
-    assert.equal((await owner.call('POST', '/fuel/open', {})).status, 400, 'the owner does not open shifts');
     assert.equal((await fc.call('POST', '/fuel/sales', { method: 'cash', amount: 100 })).status, 409, 'no sales before the shift is open');
     assert.equal((await fc.call('POST', '/fuel/open', { shiftName: 'Lunch' })).status, 400, 'only the set shifts');
     const sh = await fc.post('/fuel/open', {});
@@ -670,7 +676,12 @@ try {
     assert.equal((await fc.call('POST', '/fuel/sales', { customer: 'not-a-customer', amount: 100 })).status, 400, 'the customer must exist');
     await fc.post('/fuel/sales', { customer, amount: 10000 });
     await fc2.post('/fuel/sales', { method: 'cash', amount: 5000 });
+    // The salesman sees how many sales, never the money; the Branch Admin sees the figures.
     let mine = (await fc.get('/fuel/current')).mine;
+    assert.deepEqual([mine.count, mine.sold, mine.debts, mine.by_method, mine.money_hidden], [5, null, null, null, true], 'Sales get no money figures');
+    assert.ok((await fc.get('/fuel/current')).sales.every((x) => x.amount === null && x.slsh_amount === null), 'nor the amounts of their sales');
+    const shiftOf = async (name) => (await fm.get('/fuel/current')).live.find((x) => x.user_name === name);
+    mine = await shiftOf('Fuel Cashier');
     assert.deepEqual([mine.sold, mine.count, mine.debts, mine.by_method.cash, mine.by_method.zaad, mine.by_method.edahab], [130000, 5, 10000, 90000, 20000, 10000]);
     assert.equal((await fc.get('/fuel/current')).live.length, 0, 'a salesman does not see the others');
     const live = (await fm.get('/fuel/current')).live;
@@ -682,7 +693,7 @@ try {
     assert.equal((await fm.call('POST', `/fuel/sales/${z.id}/void`, {})).status, 400, 'reason required');
     await fm.post(`/fuel/sales/${z.id}/void`, { reason: 'Typed twice' });
     assert.equal((await fm.call('POST', `/fuel/sales/${z.id}/void`, { reason: 'again' })).status, 409);
-    mine = (await fc.get('/fuel/current')).mine;
+    mine = await shiftOf('Fuel Cashier');
     assert.deepEqual([mine.sold, mine.by_method.zaad ?? 0], [110000, 0]);
 
     // Closing: my own shift; a manager closes someone else's forgotten one; a salesman cannot.
@@ -709,7 +720,7 @@ try {
 
     // Shift times (Hargeisa): only the manager changes them; bad input is refused.
     assert.equal((await fc.call('POST', '/fuel/shift-times', { times: [{ name: 'Day', start: '06:00', end: '18:00' }] })).status, 403);
-    for (const times of [[], [{ name: '', start: '06:00', end: '14:00' }], [{ name: 'A', start: '6am', end: '14:00' }], [{ name: 'A', start: '06:00', end: '06:00' }],
+    for (const times of [[{ name: 'A', start: '06:00', end: '15:00' }, { name: 'B', start: '14:00', end: '22:00' }], [{ name: '', start: '06:00', end: '14:00' }], [{ name: 'A', start: '6am', end: '14:00' }], [{ name: 'A', start: '06:00', end: '06:00' }],
       [{ name: 'A', start: '06:00', end: '14:00' }, { name: 'a', start: '14:00', end: '22:00' }]]) assert.equal((await fm.call('POST', '/fuel/shift-times', { times })).status, 400);
     await fm.post('/fuel/shift-times', { times: [{ name: 'Day', start: '06:00', end: '18:00' }, { name: 'Night', start: '18:00', end: '06:00' }] });
     const t2 = await fc.get('/fuel/shift-times');
@@ -724,23 +735,35 @@ try {
     assert.ok((await owner.get('/dashboard?business=fuel')).alerts.some((a) => /Second Salesman's Night shift is still open since/.test(a.title)));
     await fm.post('/fuel/close', { shiftId: old.id });
     await fm.post('/fuel/shift-times', { times: [{ name: 'Morning', start: '06:00', end: '14:00' }, { name: 'Evening', start: '14:00', end: '22:00' }, { name: 'Night', start: '22:00', end: '06:00' }] });
+    // The Super Admin can work a shift too, and sell in it (last, so the figures above are the salesmen's).
+    const own = await owner.post('/fuel/open', {});
+    assert.ok(own.id, 'the owner can open a shift');
+    assert.ok((await owner.post('/fuel/sales', { method: 'cash', amount: 100 })).id, 'and sell in it');
+    await owner.post('/fuel/close', {});
   });
 
-  await step('fuel inventory: cost and selling price, staff keep the inventory, stock received is paid or owed, sales count their cost', async () => {
+  await step('fuel inventory: cost and selling price set by the Admin (Sales only sell), stock received is paid or owed, sales count their cost', async () => {
     const fc = client(), fm = client(), other = client();
     await fc.post('/auth/login', { username: 'fuelc', password: 'pump-key-321' });
     await fm.post('/auth/login', { username: 'fuelm', password: 'boss-key-654' });
     await other.post('/auth/login', { username: 'shiftc', password: 'shift-pass-1' });   // a restaurant cashier
-    // Fuel sales staff manage the inventory; people from other businesses cannot.
+    // Only the Branch Admin and the Super Admin manage the inventory: Sales cannot add items, change a price,
+    // receive stock or correct the litres (also not by calling the server directly); other businesses cannot either.
     assert.equal((await other.call('POST', '/fuel/items', { name: 'Hack', price: 100, currency: 'USD' })).status, 403);
-    for (const bad of [{ name: '', price: 100 }, { name: 'X', price: 0 }, { name: 'X', price: 100, currency: 'EUR' }, { name: 'X', price: 'abc', currency: 'SLSH' }, { name: 'X', price: 100, costPrice: -5 }]) assert.equal((await fc.call('POST', '/fuel/items', bad)).status, 400);
+    for (const bad of [{ name: '', price: 100 }, { name: 'X', price: 0 }, { name: 'X', price: 100, currency: 'EUR' }, { name: 'X', price: 'abc', currency: 'SLSH' }, { name: 'X', price: 100, costPrice: -5 }]) assert.equal((await fm.call('POST', '/fuel/items', bad)).status, 400);
     // Cost price (USD, per unit) and selling price ($ or SLSH). Stock on hand at the start goes into the books at cost.
     const fuelBefore = (await owner.get('/dashboard?business=fuel')).figures.today.fuel;
-    const diesel = (await fc.post('/fuel/items', { name: 'Diesel', category: 'Fuel', unit: 'L', currency: 'USD', price: 120, costPrice: 95, openingQty: 1000, reorderLevel: 100 })).id;   // costs $0.95, sells $1.20
-    const petrol = (await fc.post('/fuel/items', { name: 'Petrol', category: 'Fuel', unit: 'L', currency: 'SLSH', price: 15000, costPrice: 110 })).id;                  // costs $1.10, sells 15,000 SLSH
+    const diesel = (await fm.post('/fuel/items', { name: 'Diesel', category: 'Fuel', unit: 'L', currency: 'USD', price: 120, costPrice: 95, openingQty: 1000, reorderLevel: 100 })).id;   // costs $0.95, sells $1.20
+    const petrol = (await fm.post('/fuel/items', { name: 'Petrol', category: 'Fuel', unit: 'L', currency: 'SLSH', price: 15000, costPrice: 110 })).id;                  // costs $1.10, sells 15,000 SLSH
     const oil = (await fm.post('/fuel/items', { name: 'Engine oil', category: 'Oil', unit: 'pcs', currency: 'USD', price: 800, costPrice: 500, openingQty: 10 })).id;
-    assert.equal((await fc.call('POST', '/fuel/items', { name: 'DIESEL', price: 1, currency: 'USD' })).status, 409, 'names are unique');
-    const items = await fc.get('/fuel/items');
+    assert.equal((await fm.call('POST', '/fuel/items', { name: 'DIESEL', price: 1, currency: 'USD' })).status, 409, 'names are unique');
+    const items = await fm.get('/fuel/items');
+    assert.equal((await fc.call('POST', '/fuel/items', { name: 'Staff item', price: 100, currency: 'USD' })).status, 403, 'Sales cannot add items');
+    assert.equal((await fc.call('PATCH', `/fuel/items/${diesel}`, { price: 1 })).status, 403, 'Sales cannot change a price');
+    assert.equal((await fc.call('POST', `/fuel/items/${diesel}/stock`, { type: 'count', counted: 1, reason: 'x' })).status, 403, 'Sales cannot change the litres');
+    assert.equal((await fc.call('POST', `/fuel/items/${diesel}/stock`, { type: 'received', qty: 9, unitCost: 1, method: 'cash' })).status, 403, 'nor receive stock');
+    assert.equal((await fc.call('GET', `/fuel/items/${diesel}/log`)).status, 403);
+    assert.ok((await fc.get('/fuel/items')).every((i) => i.cost_price === null && i.stock_value === null && i.price > 0), 'Sales see the selling price, not cost or value');
     assert.deepEqual(items.map((i) => [i.name, i.cost_price, i.stock_value]).sort(), [['Diesel', 95, 95000], ['Engine oil', 500, 5000], ['Petrol', 110, 0]]);
     await fc.post('/fuel/open', {});
     assert.equal((await fc.call('POST', '/fuel/sales', { method: 'cash', amount: 100 })).status, 400, 'once items exist a sale must say what was sold');
@@ -764,31 +787,31 @@ try {
     assert.deepEqual(await stock(), { Diesel: 970, 'Engine oil': 9, Petrol: -2.952 }, 'stock follows each sale (selling is never blocked)');
     assert.ok((await owner.get('/dashboard?business=fuel')).alerts.some((a) => /Petrol stock is below zero/.test(a.title)));
     // The selling price is set on the item. A change applies to new sales only.
-    await fc.ok('PATCH', `/fuel/items/${diesel}`, { price: 140 });
+    await fm.ok('PATCH', `/fuel/items/${diesel}`, { price: 140 });
     const s5 = await fc.post('/fuel/sales', { item: diesel, qty: 1, method: 'cash' });
     assert.equal(s5.amount, 140);
     // Cancelling a sale puts the stock (and its cost) back.
     await fm.post(`/fuel/sales/${s1.id}/void`, { reason: 'Wrong item' });
     assert.equal((await stock()).Diesel, 979);
     // Stock received: what it cost, paid now or owed to a supplier (staff can add the supplier).
-    assert.equal((await fc.call('POST', `/fuel/items/${diesel}/stock`, { type: 'received', qty: 500, unitCost: 100 })).status, 400, 'say how it was paid');
-    assert.equal((await fc.call('POST', `/fuel/items/${diesel}/stock`, { type: 'received', qty: 500, unitCost: 100, supplier: 'nobody' })).status, 400);
-    const depot = (await fc.post('/suppliers', { business: 'fuel', name: 'Berbera Fuel Depot' })).id;
+    assert.equal((await fm.call('POST', `/fuel/items/${diesel}/stock`, { type: 'received', qty: 500, unitCost: 100 })).status, 400, 'say how it was paid');
+    assert.equal((await fm.call('POST', `/fuel/items/${diesel}/stock`, { type: 'received', qty: 500, unitCost: 100, supplier: 'nobody' })).status, 400);
+    const depot = (await fm.post('/suppliers', { business: 'fuel', name: 'Berbera Fuel Depot' })).id;
     const owedBefore = (await fm.get('/suppliers?business=fuel')).find((x) => x.id === depot)?.balance ?? 0;
-    const rec = await fc.post(`/fuel/items/${diesel}/stock`, { type: 'received', qty: 500, unitCost: 100, supplier: depot, reason: 'Delivery note 77' });
+    const rec = await fm.post(`/fuel/items/${diesel}/stock`, { type: 'received', qty: 500, unitCost: 100, supplier: depot, reason: 'Delivery note 77' });
     assert.equal(rec.total, 50000);
     assert.equal((await fm.get('/suppliers?business=fuel')).find((x) => x.id === depot).balance - owedBefore, 50000, 'owed to the supplier');
     const d1 = (await fm.get('/fuel/items')).find((i) => i.id === diesel);
     assert.deepEqual([d1.stock_qty, d1.cost_price], [1479, Math.round(((979 * 95 + 50000) / 1479) * 1e9) / 1e9], 'average cost');
-    await fc.post(`/fuel/items/${oil}/stock`, { type: 'received', qty: 5, unitCost: 500, method: 'cash' });   // paid in cash
+    await fm.post(`/fuel/items/${oil}/stock`, { type: 'received', qty: 5, unitCost: 500, method: 'cash' });   // paid in cash
     // Counts: a difference needs a reason; the loss is recorded at cost.
-    assert.equal((await fc.call('POST', `/fuel/items/${diesel}/stock`, { type: 'count', counted: 1400 })).status, 400);
+    assert.equal((await fm.call('POST', `/fuel/items/${diesel}/stock`, { type: 'count', counted: 1400 })).status, 400);
     const lossBefore = (await owner.get('/dashboard?business=fuel')).figures.today.fuel.losses;
-    await fc.post(`/fuel/items/${diesel}/stock`, { type: 'count', counted: 1400, reason: 'Evaporation' });
+    await fm.post(`/fuel/items/${diesel}/stock`, { type: 'count', counted: 1400, reason: 'Evaporation' });
     assert.equal((await stock()).Diesel, 1400);
     assert.equal((await owner.get('/dashboard?business=fuel')).figures.today.fuel.losses - lossBefore, Math.round(79 * d1.cost_price));
-    assert.equal((await fc.call('POST', `/fuel/items/${diesel}/stock`, { type: 'count', counted: 1400, reason: 'again' })).status, 400, 'nothing to change');
-    const hist = await fc.get(`/fuel/items/${diesel}/log`);
+    assert.equal((await fm.call('POST', `/fuel/items/${diesel}/stock`, { type: 'count', counted: 1400, reason: 'again' })).status, 400, 'nothing to change');
+    const hist = await fm.get(`/fuel/items/${diesel}/log`);
     assert.deepEqual(hist.map((h) => h.type).reverse(), ['received', 'sale', 'sale', 'sale', 'sale_void', 'received', 'count']);
     assert.equal(hist[1].supplier_name, 'Berbera Fuel Depot');
     // Numbers per item: sales, cost of goods, profit on goods.
@@ -799,14 +822,14 @@ try {
     const sold = (await fm.get(`/fuel/sessions/${shiftId}`)).sales.find((x) => x.id === s2.id);
     assert.deepEqual([sold.unit_price, sold.unit_cost], [120, 95], 'the prices at the time of the sale are kept');
     // A hidden item cannot be sold; it is still listed for the inventory keepers.
-    await fc.ok('PATCH', `/fuel/items/${oil}`, { active: false });
+    await fm.ok('PATCH', `/fuel/items/${oil}`, { active: false });
     assert.equal((await fc.call('POST', '/fuel/sales', { item: oil, qty: 1, method: 'cash' })).status, 400);
-    assert.equal((await fc.get('/fuel/items')).length, 3);
+    assert.equal((await fm.get('/fuel/items')).length, 3);
     // An item added without a cost: giving it a cost later puts its stock in the books as opening stock (not as profit).
-    const nocost = (await fc.post('/fuel/items', { name: 'Brake fluid', unit: 'pcs', currency: 'USD', price: 300, openingQty: 4 })).id;
+    const nocost = (await fm.post('/fuel/items', { name: 'Brake fluid', unit: 'pcs', currency: 'USD', price: 300, openingQty: 4 })).id;
     const pBefore = (await owner.get('/dashboard?business=fuel')).figures.today.fuel.profit;
-    await fc.ok('PATCH', `/fuel/items/${nocost}`, { costPrice: 150 });
-    assert.equal((await fc.get('/fuel/items')).find((i) => i.id === nocost).stock_value, 600);
+    await fm.ok('PATCH', `/fuel/items/${nocost}`, { costPrice: 150 });
+    assert.equal((await fm.get('/fuel/items')).find((i) => i.id === nocost).stock_value, 600);
     assert.equal((await owner.get('/dashboard?business=fuel')).figures.today.fuel.profit, pBefore, 'no profit from valuing old stock');
     await fc.post('/fuel/close', {});
   });
@@ -1529,14 +1552,20 @@ try {
     for (const b of ['store', 'restaurant', 'fuel']) {
       const id = (await owner.post('/customers', { business: b, name: `Reminder ${b}`, phone: '063 4123456', openingDebt: 1250, openingDebtSlsh: 45000, debtNote: 'Notebook' })).id;
       const free = (await owner.post('/customers', { business: b, name: `Paid up ${b}`, phone: '0634000000' })).id;
+      // Fuel station Sales do not see what customers owe, so they cannot send (or read) reminders; the Admin does.
+      const seller = b === 'fuel' ? owner : staff[b];
+      if (b === 'fuel') {
+        assert.equal((await staff.fuel.call('GET', '/reminders/settings?business=fuel')).status, 403, 'fuel Sales: no reminder settings');
+        assert.equal((await staff.fuel.call('POST', `/customers/${id}/remind`, { business: 'fuel', phone: '252634123456' })).status, 403, 'fuel Sales: no reminders');
+      }
       // The usual message (Somali and English) until a manager changes it.
-      const st = await staff[b].get(`/reminders/settings?business=${b}`);
+      const st = await seller.get(`/reminders/settings?business=${b}`);
       assert.ok(st.template.includes('{name}') && st.template.includes('{amount}') && st.isDefault, `${b}: default message`);
       assert.equal(st.country, '252');
       // The people who sell there send a reminder: recorded with what was owed then (both currencies).
-      const r = await staff[b].post(`/customers/${id}/remind`, { business: b, phone: '252634123456' });
+      const r = await seller.post(`/customers/${id}/remind`, { business: b, phone: '252634123456' });
       assert.deepEqual([r.usd, r.slsh], [1250, 45000], `${b}: owed at the time`);
-      await staff[b].post(`/customers/${id}/remind`, { business: b, phone: '252634123456' });
+      await seller.post(`/customers/${id}/remind`, { business: b, phone: '252634123456' });
       const row = (await owner.get(`/customers?business=${b}`)).find((c) => c.id === id);
       assert.ok(row.last_reminded && row.reminders === 2, `${b}: last reminder shown on the list`);
       assert.equal((await owner.get(`/customers/${id}/reminders?business=${b}`)).length, 2);
@@ -1550,7 +1579,7 @@ try {
       // Sales staff cannot change the message; the owner can, and can go back to the usual wording.
       assert.equal((await staff[b].call('PATCH', '/reminders/settings', { business: b, template: 'Pay now {name}' })).status, 403, `${b}: staff cannot change the message`);
       await owner.patch('/reminders/settings', { business: b, template: 'Salaan {name}, {amount} — {business}' });
-      assert.equal((await staff[b].get(`/reminders/settings?business=${b}`)).template, 'Salaan {name}, {amount} — {business}');
+      assert.equal((await seller.get(`/reminders/settings?business=${b}`)).template, 'Salaan {name}, {amount} — {business}');
       await owner.patch('/reminders/settings', { business: b, template: '' });
       assert.ok((await owner.get(`/reminders/settings?business=${b}`)).isDefault, `${b}: back to the usual wording`);
     }
@@ -1598,6 +1627,45 @@ try {
     const log = await owner.get(`/fuel/items/${it}/log`);
     assert.equal(log.find((l) => l.type === 'received' && l.unit_cost_slsh === 10500)?.value, 8750, '100 × 87.5 cents');
     assert.equal((await owner.call('POST', '/fuel/items', { name: 'Bad SL', price: 100, currency: 'SLSH', costSlsh: -1 })).status, 400);
+  });
+
+  await step('Admin-set shifts in the restaurant, typed customer names at the till, fuel Sales see no customer money', async () => {
+    const cash = client(), pump = client();
+    await cash.post('/auth/login', { username: 'cashier1', password: 'till-pass-7' });
+    await pump.post('/auth/login', { username: 'pumpstaff', password: 'pump-pass-1' });
+    // Shifts: none until the Admin sets them; any number, any hours; Sales cannot change them.
+    assert.deepEqual((await owner.get('/shift-times?business=restaurant')).times, [], 'restaurant starts with no set shifts');
+    assert.equal((await cash.call('POST', '/shift-times', { business: 'restaurant', times: [] })).status, 403, 'Sales cannot set shifts');
+    assert.equal((await pump.call('POST', '/shift-times', { business: 'fuel', times: [] })).status, 403);
+    assert.equal((await owner.call('POST', '/shift-times', { business: 'store', times: [] })).status, 400, 'no shifts in the store');
+    const two = [{ name: 'Day', start: '06:00', end: '18:00' }, { name: 'Night', start: '18:00', end: '06:00' }];
+    await owner.post('/shift-times', { business: 'restaurant', times: two });
+    assert.deepEqual((await cash.get('/shift-times?business=restaurant')).times, two);
+    const sched = (await cash.get('/shifts/mine?business=restaurant')).schedule;
+    assert.ok(['Day', 'Night'].includes(sched.now), 'the shift now is known');
+    // A typed name at the till: unpaid → a debt under that name (found again next time, any letter case).
+    const o = await cash.post('/restaurant/orders', { items: [{ product: tea, qty: 2 }], pay: { customerName: 'Hodan Till', payments: [] } });
+    assert.ok(o.sale);
+    await cash.post('/restaurant/orders', { items: [{ product: tea, qty: 1 }], pay: { customerName: '  hodan till ', payments: [] } });
+    const hodan = (await owner.get('/customers?business=restaurant')).filter((c) => c.name === 'Hodan Till');
+    assert.equal(hodan.length, 1, 'one customer, not two');
+    assert.equal(hodan[0].balance, 150, 'both debts on the same name');
+    assert.equal((await cash.call('POST', '/restaurant/orders', { items: [{ product: tea, qty: 1 }], pay: { payments: [] } })).status, 400, 'a debt needs a name');
+    const paidNoName = await cash.post('/restaurant/orders', { items: [{ product: tea, qty: 1 }], pay: { payments: [{ method: 'cash', amount: 50 }] } });
+    assert.ok(paidNoName.sale, 'paid at once: no name needed');
+    // Closing records which shift it was.
+    const mine = await cash.get('/shifts/mine?business=restaurant');
+    const counted = Object.fromEntries(mine.lines.map((l) => [l.method_id, l.expected]));
+    const closed = await cash.post('/shifts/close', { business: 'restaurant', counted, handedTo: (await owner.get('/bootstrap')).user.id });
+    assert.ok(['Day', 'Night'].includes((await cash.get(`/shifts/${closed.id}`)).shift_name), 'the slip names the shift');
+    await owner.post('/shift-times', { business: 'restaurant', times: [] });
+    // Fuel Sales: customers listed by name to take payments, but no balances or statements.
+    const fid = (await owner.post('/customers', { business: 'fuel', name: 'Fuel Debtor', openingDebt: 900 })).id;
+    const row = (await pump.get('/customers?business=fuel')).find((c) => c.id === fid);
+    assert.ok(row && row.money_hidden && row.balance === null && row.balance_slsh === null, 'no balance shown');
+    assert.equal((await pump.call('GET', `/customers/${fid}/statement?business=fuel`)).status, 404, 'no statement (not shown at all)');
+    assert.equal((await pump.call('GET', '/fuel/items')).status, 200);
+    assert.equal((await owner.get('/customers?business=fuel')).find((c) => c.id === fid).balance, 900, 'the Admin still sees it');
   });
 
   await step('more than 100 open orders, a big cart and a broad search still work (the database allows 100 values per query)', async () => {

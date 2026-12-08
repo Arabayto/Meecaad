@@ -1,7 +1,7 @@
 // Products, stock adjustments, customers, suppliers, payment methods, fuel tanks and pumps.
 
 import {
-  HttpError, Tx, all, bad, bizScope, bool, can, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, placeholders, qty, requireBiz, round3, str,
+  HttpError, Tx, all, bad, bizScope, bool, can, seesMoney, cents, entryDate, expiryDate, first, idemKey, newId, nowIso, placeholders, qty, requireBiz, round3, str,
   assertDayOpen, today, shillings, slshOwed, rateOf, costCents, BUSINESSES, type Ctx, type Perm,
 } from './lib';
 import { addManualDebt, addSlshDebt } from './ops';
@@ -567,7 +567,8 @@ export async function adjustStock(ctx: Ctx) {
 }
 
 export async function stockMovements(ctx: Ctx) {
-  const scope = bizScope(ctx, ctx.url.searchParams.get('business'));
+  const scope = bizScope(ctx, ctx.url.searchParams.get('business')).filter((b) => seesMoney(ctx.user, b));   // values: not for fuel Sales
+  if (!scope.length) throw new HttpError(403, 'You do not have permission for this');
   const product = ctx.url.searchParams.get('product');
   return all(ctx.db,
     `SELECT m.*, p.name AS product_name, p.unit, t.name AS tank_name, u.full_name AS created_by_name
@@ -600,6 +601,10 @@ function party(kind: 'customer' | 'supplier') {
       // Suppliers: only in businesses where this person buys stock or keeps the inventory.
       const scope = bizScope(ctx, ctx.url.searchParams.get('business')).filter((b) => kind === 'customer' || mayManage(ctx, b));
       if (!scope.length) throw new HttpError(403, 'You do not have permission for this action');
+      // Fuel station Sales see the customers (to sell on credit and collect), not what they owe.
+      const hidden = scope.every((b) => !seesMoney(ctx.user, b));
+      // Balances only from the businesses whose money this person may see.
+      const bal = hidden ? scope : scope.filter((b) => seesMoney(ctx.user, b));
       // Balances come from the running totals (account_balances), not the full history.
       // A charge raises a customer's balance but lowers a supplier's (amounts are + debit / − credit).
       const [charge, payment] = kind === 'customer' ? ['last_increase', 'last_decrease'] : ['last_decrease', 'last_increase'];
@@ -609,16 +614,16 @@ function party(kind: 'customer' | 'supplier') {
          FROM ${table} c
          LEFT JOIN (
            SELECT ${col} AS id, ${sign} * SUM(balance) AS balance, MAX(${charge}) AS last_charge, MAX(${payment}) AS last_payment
-           FROM account_balances WHERE account = '${account}' AND business_id IN (${placeholders(scope)}) GROUP BY ${col}
+           FROM account_balances WHERE account = '${account}' AND business_id IN (${placeholders(bal)}) GROUP BY ${col}
          ) b ON b.id = c.id
          WHERE c.id IN (SELECT ${col} FROM ${links} WHERE business_id IN (${placeholders(scope)}))
            AND c.deleted_at IS ${ctx.url.searchParams.get('deleted') === '1' ? 'NOT NULL' : 'NULL'}
-         ORDER BY c.active DESC, c.name`, ...scope, ...scope);
+         ORDER BY c.active DESC, c.name`, ...bal, ...scope);
       for (const r of rows) r.businesses = String(r.business_list ?? '').split(',').filter(Boolean);
       // Customers: what they owe in Shillings too, kept apart (never converted or added to the dollars).
       if (kind === 'customer' && rows.length) {
         const slsh = await all<any>(ctx.db, `SELECT customer_id, SUM(CASE kind WHEN 'debt' THEN amount ELSE -amount END) AS owed, MAX(entry_date) AS last
-          FROM slsh_entries WHERE status = 'completed' AND business_id IN (${placeholders(scope)}) GROUP BY customer_id`, ...scope);
+          FROM slsh_entries WHERE status = 'completed' AND business_id IN (${placeholders(bal)}) GROUP BY customer_id`, ...bal);
         const by = new Map(slsh.map((x) => [x.customer_id, x]));
         for (const r of rows) { r.balance_slsh = by.get(r.id)?.owed ?? 0; r.last_slsh = by.get(r.id)?.last ?? null; }
         // When each was last reminded on WhatsApp (and how many times).
@@ -627,6 +632,7 @@ function party(kind: 'customer' | 'supplier') {
         const rby = new Map(rem.map((x) => [x.customer_id, x]));
         for (const r of rows) { r.last_reminded = rby.get(r.id)?.last ?? null; r.reminders = rby.get(r.id)?.n ?? 0; }
       }
+      if (hidden) for (const r of rows) { r.balance = null; r.balance_slsh = null; r.last_charge = null; r.last_payment = null; r.last_slsh = null; r.money_hidden = true; }
       return rows;
     },
     async create(ctx: Ctx) {
@@ -692,13 +698,15 @@ function party(kind: 'customer' | 'supplier') {
       const linked = await linkedTo(ctx, c.id);
       if (!linked.some((b) => ctx.user.businesses.includes(b) && mayManage(ctx, b))) throw new HttpError(404, 'Not found');
       if (c.deleted_at) throw new HttpError(409, 'Already deleted');
+      const shows = linked.every((b) => seesMoney(ctx.user, b));   // fuel Sales are not told the amount
       const owed = await first<{ v: number }>(ctx.db, `SELECT COALESCE(SUM(balance), 0) AS v FROM account_balances WHERE account = '${account}' AND ${col} = ?`, c.id);
       if (kind === 'customer') {
         const s = await first<{ v: number }>(ctx.db, `SELECT COALESCE(SUM(CASE kind WHEN 'debt' THEN amount ELSE -amount END), 0) AS v FROM slsh_entries WHERE customer_id = ? AND status = 'completed'`, c.id);
-        if (s?.v) throw new HttpError(409, `${c.name} still owes ${s.v.toLocaleString('en-US')} SLSH. Collect it (or record the payment) before deleting.`);
+        if (s?.v) throw new HttpError(409, shows ? `${c.name} still owes ${s.v.toLocaleString('en-US')} SLSH. Collect it (or record the payment) before deleting.` : `${c.name} still owes money. Collect it before deleting.`);
       }
       if (owed?.v) {
         const amount = (Math.abs(owed.v) / 100).toFixed(2);
+        if (!shows) throw new HttpError(409, `${c.name} still owes money. Collect it before deleting.`);
         throw new HttpError(409, kind === 'customer' ? `${c.name} still owes ${amount}. Collect it (or record the payment) before deleting.` : `We still owe ${c.name} ${amount}. Pay it before deleting.`);
       }
       const refs = kind === 'customer'
@@ -731,7 +739,7 @@ function party(kind: 'customer' | 'supplier') {
       const c = await first<any>(ctx.db, `SELECT * FROM ${table} WHERE id = ?`, ctx.params.id);
       if (!c) throw new HttpError(404, 'Not found');
       const linked = await linkedTo(ctx, c.id);
-      const scope = bizScope(ctx, ctx.url.searchParams.get('business')).filter((b) => linked.includes(b));
+      const scope = bizScope(ctx, ctx.url.searchParams.get('business')).filter((b) => linked.includes(b) && seesMoney(ctx.user, b));
       if (!scope.length) throw new HttpError(404, 'Not found');
       const lines = await all<any>(ctx.db,
         `SELECT l.entry_date, l.business_id, ${sign} * l.amount AS amount, e.memo, e.type, e.ref_type, e.ref_id, e.created_at
@@ -822,6 +830,8 @@ export async function updateMethod(ctx: Ctx) {
 // ── Fuel tanks & pumps ──────────────────────────────────────────
 export async function fuelSetup(ctx: Ctx) {
   bizScope(ctx, 'fuel');
+  // Tanks with their litres and cost: for those who buy fuel or keep the stock (not Sales).
+  if (!can(ctx.user, 'purchase', 'fuel') && !can(ctx.user, 'stock', 'fuel')) throw new HttpError(403, 'You do not have permission for this');
   const [tanks, pumps] = await Promise.all([
     all(ctx.db, `SELECT t.*, p.name AS fuel_name, p.sale_price, p.avg_cost, p.unit FROM fuel_tanks t JOIN products p ON p.id = t.product_id ORDER BY t.active DESC, t.name`),
     all(ctx.db, `SELECT pu.*, t.name AS tank_name, t.product_id, p.name AS fuel_name, p.sale_price FROM fuel_pumps pu JOIN fuel_tanks t ON t.id = pu.tank_id

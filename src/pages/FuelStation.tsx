@@ -15,6 +15,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { Tabs } from '../components/Tabs';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { ExpenseCategories } from '../components/ExpenseCategories';
+import { ShiftTimes } from '../components/ShiftTimes';
 import { ReminderSettings } from '../components/WhatsAppReminder';
 import { RateSettings } from '../components/RateSettings';
 import { Ledger } from './ReportsPage';
@@ -48,6 +49,8 @@ function ShiftBadge({ s }: { s: any }) {
 
 /** What was collected: per payment method, customer debts, total. */
 function Collected({ s, methods }: { s: any; methods: { id: string; name: string }[] }) {
+  // Fuel Sales do not see the money figures (the server sends none): only the number of sales.
+  if (s.money_hidden) return <div className="kv"><span>Sales recorded</span><span>{s.count}</span></div>;
   return (
     <div className="kv">
       {methods.map((m) => <Fragment key={m.id}><span>{m.name}</span><span>{money(s.by_method[m.id] ?? 0)}</span></Fragment>)}
@@ -70,31 +73,36 @@ export function FuelSalesPage() {
   const s = d?.mine;
   const reload = () => { cur.reload(); customers.reload(); };
   const others = (d?.live ?? []).filter((x: any) => x.id !== s?.id);
+  const showMoney = d?.seesMoney !== false;   // fuel Sales record what they sell without seeing totals
 
   return (
     <div className="module-page">
       <PageHeader icon={<Fuel size={22} />} title="Sales"
-        subtitle={s ? `${s.shift_name} shift #${s.number} · opened ${fmtClock(s.opened_at)} Hargeisa time${d.rate ? ` · ${rateText(d.rate)}` : ''}` : d?.owner ? 'What is happening in the shifts right now' : 'Open your shift, record the money you collect, close it when your time finishes'}
+        subtitle={s ? `${s.shift_name} shift #${s.number} · opened ${fmtClock(s.opened_at)} Hargeisa time${d.rate ? ` · ${rateText(d.rate)}` : ''}` : 'Open your shift, record the money you collect, close it when your time finishes'}
         actions={s && <button type="button" className="btn btn-primary" onClick={() => setClosing(true)}><ClipboardCheck size={16} /> Close my shift</button>} />
       <ErrorBox error={cur.error} />
       {!d && !cur.error && <PageSkeleton />}
-      {d && !d.owner && !s && <OpenShift d={d} onDone={reload} onSlip={async (id) => setSlip(await get(`/fuel/sessions/${id}`))} />}
+      {d && !s && <OpenShift d={d} onDone={reload} onSlip={async (id) => setSlip(await get(`/fuel/sessions/${id}`))} />}
       {s && (
         <>
           {s.overdue && <div className="mc-error">Your shift time ended at {fmtClock(s.ends_at)}. Close your shift now.</div>}
-          <section className="stat-grid">
-            <Stat label="Collected this shift" value={money(s.sold)} sub={`${s.count} ${s.count === 1 ? 'sale' : 'sales'} · ${fmtDuration(s.duration_min)} so far`} />
-            {activeMethods.map((m) => <Stat key={m.id} label={m.name} value={money(s.by_method[m.id] ?? 0)} />)}
-            <Stat label="Customer debts" value={money(s.debts)} />
-          </section>
+          {showMoney ? (
+            <section className="stat-grid">
+              <Stat label="Collected this shift" value={money(s.sold)} sub={`${s.count} ${s.count === 1 ? 'sale' : 'sales'} · ${fmtDuration(s.duration_min)} so far`} />
+              {activeMethods.map((m) => <Stat key={m.id} label={m.name} value={money(s.by_method[m.id] ?? 0)} />)}
+              <Stat label="Customer debts" value={money(s.debts)} />
+            </section>
+          ) : (
+            <section className="stat-grid"><Stat label="Sales this shift" value={String(s.count)} sub={`${fmtDuration(s.duration_min)} so far`} /></section>
+          )}
           <NewSale rate={d.rate} customers={customers} onDone={reload} />
           <div className="panel">
             <div className="panel__header"><div><p>My shift</p><h2>Sales</h2></div></div>
-            <SalesTable sales={d.sales} canVoid={can('void')} onVoid={setVoiding} />
+            <SalesTable sales={d.sales} canVoid={can('void')} onVoid={setVoiding} showMoney={showMoney} />
           </div>
         </>
       )}
-      {d && (d.live.length > 0 && (can('reports') || can('void'))) && (
+      {d && (d.live.length > 0 && can('reports')) && (
         <LiveBoard live={others.length || !s ? (s ? others : d.live) : []} title={s ? 'Other open shifts' : 'Open shifts now'} onChanged={reload} />
       )}
       {closing && s && <CloseShift s={s} methods={activeMethods} onClose={() => setClosing(false)}
@@ -106,23 +114,23 @@ export function FuelSalesPage() {
   );
 }
 
-function SalesTable({ sales, canVoid, onVoid }: { sales: any[]; canVoid: boolean; onVoid?: (x: any) => void }) {
+function SalesTable({ sales, canVoid, onVoid, showMoney = true }: { sales: any[]; canVoid: boolean; onVoid?: (x: any) => void; showMoney?: boolean }) {
   return (
     <div className="table-wrap">
       <table>
-        <thead><tr><th>Time</th><th className="num">Amount</th><th>Item</th><th>Received as</th><th>By</th><th></th></tr></thead>
+        <thead><tr><th>Time</th>{showMoney && <th className="num">Amount</th>}<th>Item</th><th>Received as</th><th>By</th><th></th></tr></thead>
         <tbody>
           {sales.map((x) => (
             <tr key={x.id} style={{ opacity: x.status === 'voided' ? 0.5 : 1 }}>
               <td className="small">{fmtClock(x.created_at)}</td>
-              <td className="num"><strong>{money(x.amount)}</strong>{x.slsh_amount && <div className="small muted">{x.slsh_amount.toLocaleString('en-US')} SLSH</div>}</td>
+              {showMoney && <td className="num"><strong>{money(x.amount)}</strong>{x.slsh_amount && <div className="small muted">{x.slsh_amount.toLocaleString('en-US')} SLSH</div>}</td>}
               <td>{x.item_name ? <><strong>{x.item_name}</strong><div className="small muted">{num3(x.qty)} {x.item_unit}</div></> : <span className="muted">—</span>}</td>
               <td>{x.method_name ?? <>Debt: <strong>{x.customer_name}</strong></>}{x.status === 'voided' && <div><StatusBadge label="Cancelled" tone="red" /> <span className="small muted">{x.void_reason}</span></div>}</td>
               <td className="small">{x.created_by_name}</td>
               <td>{canVoid && onVoid && x.status === 'completed' && <button type="button" className="btn btn-ghost btn-xs" onClick={() => onVoid(x)}>Cancel</button>}</td>
             </tr>
           ))}
-          {!sales.length && <tr><td colSpan={6} className="muted">No sales yet.</td></tr>}
+          {!sales.length && <tr><td colSpan={showMoney ? 6 : 5} className="muted">No sales yet.</td></tr>}
         </tbody>
       </table>
     </div>
@@ -139,25 +147,25 @@ function OpenShift({ d, onDone, onSlip }: { d: any; onDone: () => void; onSlip: 
         <div className="panel__header"><div><p>Start work</p><h2>Open your shift</h2></div></div>
         <p className="small muted" style={{ margin: 0 }}>Press the button when you start. Then record every payment you collect. Close the shift when your time finishes.</p>
         <div className="form-row">
-          <Field label="Shift">
+          {d.times.length > 0 && <Field label="Shift">
             <select className="form-select" value={name} onChange={(e) => setName(e.target.value)}>
               {d.times.map((x: any) => <option key={x.name} value={x.name}>{x.name} · {x.start}–{x.end}{x.name === d.suggested ? ' (now)' : ''}</option>)}
             </select>
-          </Field>
+          </Field>}
           <Field label="Hargeisa time now"><div className="cart-total" style={{ fontSize: 22 }}>{fmtClock(new Date().toISOString())}</div></Field>
         </div>
         {d.suggested && name !== d.suggested && <div className="mc-warn">Right now it is the {d.suggested} shift time. Open {name} anyway only if that is your shift.</div>}
         <div className="form-actions">
-          <button type="button" className="btn btn-primary" style={{ minHeight: 52, minWidth: 220, fontSize: 16 }} disabled={busy || !name}
-            onClick={async () => { if (await run((key) => post('/fuel/open', { shiftName: name }, key), `${name} shift opened`)) onDone(); }}>
-            <Play size={18} /> Open {name} shift{t ? ` (${t.start}–${t.end})` : ''}
+          <button type="button" className="btn btn-primary" style={{ minHeight: 52, minWidth: 220, fontSize: 16 }} disabled={busy || (d.times.length > 0 && !name)}
+            onClick={async () => { if (await run((key) => post('/fuel/open', name ? { shiftName: name } : {}, key), `${name || 'Your'} shift opened`)) onDone(); }}>
+            <Play size={18} /> Open {name ? `${name} ` : 'my '}shift{t ? ` (${t.start}–${t.end})` : ''}
           </button>
         </div>
       </div>
       {d.last && (
         <div className="panel">
           <div className="row row--between">
-            <span className="small">Your last shift: <strong>{d.last.shift_name} #{d.last.number}</strong>, closed {fmtTime(d.last.closed_at)} — collected <strong>{money(d.last.sold)}</strong></span>
+            <span className="small">Your last shift: <strong>{d.last.shift_name} #{d.last.number}</strong>, closed {fmtTime(d.last.closed_at)}{d.last.sold != null && <> — collected <strong>{money(d.last.sold)}</strong></>}</span>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => onSlip(d.last.id)}>View</button>
           </div>
         </div>
@@ -329,7 +337,7 @@ function ShiftSlip({ s, onClose }: { s: any; onClose: () => void }) {
         </p>
         <Collected s={s} methods={s.methods} />
         {s.note && <p style={{ margin: 0 }}><strong>Note:</strong> {s.note}</p>}
-        <SalesTable sales={s.sales} canVoid={false} />
+        <SalesTable sales={s.sales} canVoid={false} showMoney={!s.money_hidden} />
       </div>
     </Modal>
   );
@@ -344,6 +352,7 @@ export function FuelShiftsPage() {
   usePolling(list.reload, 30000);
   const [slip, setSlip] = useState<any>(null);
   const methods: { id: string; name: string }[] = list.data?.methods ?? [];
+  const showMoney = list.data?.seesMoney !== false;
   const filter = useFilters<any>(list.data?.shifts ?? [], [
     { key: 'who', label: 'Salesman', get: (s) => s.user_name },
     { key: 'shift', label: 'Shift', get: (s) => s.shift_name },
@@ -358,7 +367,7 @@ export function FuelShiftsPage() {
         {filter.bar}
         <div className="table-wrap">
           <table>
-            <thead><tr><th>#</th><th>Salesman</th><th>Shift</th><th>Time</th><th className="num">Collected</th>{methods.map((m) => <th key={m.id} className="num">{m.name}</th>)}<th className="num">Debts</th><th>Status</th></tr></thead>
+            <thead><tr><th>#</th><th>Salesman</th><th>Shift</th><th>Time</th>{showMoney ? <><th className="num">Collected</th>{methods.map((m) => <th key={m.id} className="num">{m.name}</th>)}<th className="num">Debts</th></> : <th className="num">Sales</th>}<th>Status</th></tr></thead>
             <tbody>
               {filter.shown.map((s: any) => (
                 <tr key={s.id} className="tr--clickable" onClick={async () => setSlip(await get(`/fuel/sessions/${s.id}`))}>
@@ -366,9 +375,11 @@ export function FuelShiftsPage() {
                   <td>{s.user_name}</td>
                   <td>{s.shift_name}<div className="small muted">{s.entry_date}</div></td>
                   <td className="small">{fmtClock(s.opened_at)} – {s.closed_at ? fmtClock(s.closed_at) : 'now'}<div className="muted">{fmtDuration(s.duration_min)}</div></td>
-                  <td className="num"><strong>{money(s.sold)}</strong><div className="small muted">{s.count} sales</div></td>
-                  {methods.map((m) => <td key={m.id} className="num">{money(s.by_method[m.id] ?? 0)}</td>)}
-                  <td className="num">{money(s.debts)}</td>
+                  {showMoney ? <>
+                    <td className="num"><strong>{money(s.sold)}</strong><div className="small muted">{s.count} sales</div></td>
+                    {methods.map((m) => <td key={m.id} className="num">{money(s.by_method[m.id] ?? 0)}</td>)}
+                    <td className="num">{money(s.debts)}</td>
+                  </> : <td className="num">{s.count}</td>}
                   <td><ShiftBadge s={s} /></td>
                 </tr>
               ))}
@@ -653,38 +664,9 @@ export function FuelSettings() {
     <div className="module-page">
       <PageHeader icon={<Settings size={22} />} title="Settings" subtitle="Exchange rate, shift times, expense categories and WhatsApp reminders" />
       <div className="panel" style={{ paddingBottom: 0 }}><Tabs tabs={[{ key: 'rate', label: 'Exchange rate' }, { key: 'times', label: 'Shift times' }, { key: 'cats', label: 'Expense categories' }, { key: 'wa', label: 'WhatsApp reminders' }]} activeTab={tab} onTabChange={setTab} /></div>
-      {tab === 'rate' ? <RateSettings business="fuel" /> : tab === 'times' ? <ShiftTimes /> : tab === 'wa' ? <ReminderSettings business="fuel" /> : <ExpenseCategories business="fuel" />}
+      {tab === 'rate' ? <RateSettings business="fuel" /> : tab === 'times' ? <ShiftTimes business="fuel" /> : tab === 'wa' ? <ReminderSettings business="fuel" /> : <ExpenseCategories business="fuel" />}
     </div>
   );
 }
 
-function ShiftTimes() {
-  const t = useLoad(() => get('/fuel/shift-times'), []);
-  const [rows, setRows] = useState<{ name: string; start: string; end: string }[] | null>(null);
-  const list = rows ?? t.data?.times ?? [];
-  const { run, busy } = useSubmit();
-  const set = (i: number, patch: object) => setRows(list.map((r: any, j: number) => (j === i ? { ...r, ...patch } : r)));
-  return (
-    <div className="panel form-stack">
-      <div className="panel__header"><div><p>Hargeisa time</p><h2>When each shift works</h2></div></div>
-      <p className="small muted" style={{ margin: 0 }}>When a salesman opens a shift, the shift whose time it is now is chosen. A shift still open after its end time is shown in red to the owner. A night shift can finish the next morning (e.g. 22:00 to 06:00).</p>
-      <ErrorBox error={t.error} />
-      <div className="form-stack">
-        {list.map((r: any, i: number) => (
-          <div key={i} className="role-row" style={{ gridTemplateColumns: '1fr 130px 130px auto' }}>
-            <input className="form-input" value={r.name} onChange={(e) => set(i, { name: e.target.value })} aria-label="Shift name" />
-            <input className="form-input" type="time" value={r.start} onChange={(e) => set(i, { start: e.target.value })} aria-label={`${r.name} starts`} />
-            <input className="form-input" type="time" value={r.end} onChange={(e) => set(i, { end: e.target.value })} aria-label={`${r.name} ends`} />
-            <button type="button" className="btn btn-ghost btn-xs" disabled={list.length < 2} onClick={() => setRows(list.filter((_: any, j: number) => j !== i))} aria-label="Remove">✕</button>
-          </div>
-        ))}
-      </div>
-      <div className="row row--between">
-        <button type="button" className="btn btn-ghost btn-sm" disabled={list.length >= 6} onClick={() => setRows([...list, { name: '', start: '08:00', end: '16:00' }])}>+ Add a shift</button>
-        <button type="button" className="btn btn-primary" disabled={busy || rows === null || list.some((r: any) => !r.name.trim())}
-          onClick={async () => { if (await run((key) => post('/fuel/shift-times', { times: list }, key), 'Shift times saved')) { setRows(null); t.reload(); } }}>Save shift times</button>
-      </div>
-    </div>
-  );
-}
 

@@ -27,6 +27,21 @@ import { AuditPage } from './pages/AuditPage';
 
 const PORTAL_IDS: PortalId[] = ['restaurant', 'store', 'fuel', 'admin'];
 
+/** Start-up could not reach the server: say so (with a retry) instead of showing the login page. */
+function CannotConnect() {
+  const { connectionError, retry } = useAuth();
+  return (
+    <div style={{ display: 'flex', minHeight: '100vh', justifyContent: 'center', alignItems: 'center', background: '#f4fbf4', padding: 16, textAlign: 'center' }}>
+      <div style={{ maxWidth: 380 }}>
+        <h2 style={{ color: '#0B8F08', margin: '0 0 8px' }}>Cannot reach Meecaad</h2>
+        <p style={{ margin: '0 0 6px' }}>{connectionError}</p>
+        <p className="small muted" style={{ margin: '0 0 16px' }}>You are still signed in. It tries again by itself; if mobile data stays weak, switch to Wi-Fi or another network.</p>
+        <button type="button" className="btn btn-primary" onClick={retry}>Try again</button>
+      </div>
+    </div>
+  );
+}
+
 function Loading() {
   return (
     <div style={{ display: 'flex', height: '100vh', justifyContent: 'center', alignItems: 'center', background: '#f4fbf4' }}>
@@ -143,6 +158,9 @@ function PortalPage() {
 }
 
 export function App() {
+  const { connectionError, user, loading } = useAuth();
+  // Could not reach the server at start-up: not signed out, just no connection.
+  if (connectionError && !user && !loading) return <CannotConnect />;
   return (
     <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Routes>

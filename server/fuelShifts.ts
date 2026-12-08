@@ -5,7 +5,7 @@
 //   money. The owner and managers see what is happening live, per salesman and
 //   per shift, with simple totals for decisions.
 
-import { HttpError, Tx, addDays, all, assertDayOpen, bad, bizScope, can, cents, first, idemKey, newId, nowIso, partyIn, paymentMethod, qty, rateOf, requireBiz, round3, str, today, type Ctx } from './lib';
+import { HttpError, Tx, addDays, all, assertDayOpen, bad, bizScope, can, cents, first, idemKey, newId, nowIso, partyIn, paymentMethod, qty, rateOf, requireBiz, round3, seesMoney, str, today, type Ctx } from './lib';
 
 const B = 'fuel';
 const EAT = 3 * 3600_000;   // Hargeisa time = UTC+3
@@ -19,14 +19,25 @@ const DEFAULT_TIMES: ShiftTime[] = [
 ];
 const mins = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
 
-async function shiftTimes(db: D1Database): Promise<ShiftTime[]> {
-  const row = await first<{ value: string }>(db, `SELECT value FROM app_settings WHERE key = 'fuel_shift_times'`);
-  try { const v = JSON.parse(row?.value ?? ''); if (Array.isArray(v) && v.length) return v; } catch { /* use the default */ }
-  return DEFAULT_TIMES;
+// Each business's shifts are set by its Admin (Settings → Shift times): how many, their names and hours.
+// The fuel station starts with Morning / Evening / Night until the Admin changes them; the restaurant
+// starts with none (a shift is then simply from one closing to the next).
+export const SCHEDULE_BUSINESSES = ['fuel', 'restaurant'];
+const MAX_SHIFTS = 12;
+const timesKey = (business: string) => (business === 'fuel' ? 'fuel_shift_times' : `shift_times_${business}`);
+
+export async function shiftTimesOf(db: D1Database, business: string): Promise<ShiftTime[]> {
+  const row = await first<{ value: string }>(db, `SELECT value FROM app_settings WHERE key = ?`, timesKey(business));
+  try { const v = JSON.parse(row?.value ?? ''); if (Array.isArray(v)) return v; } catch { /* not set yet */ }
+  return business === 'fuel' ? DEFAULT_TIMES : [];
 }
+const shiftTimes = (db: D1Database) => shiftTimesOf(db, B);
+
+/** Length of a shift in minutes (a night shift such as 22:00–06:00 crosses midnight). */
+export const shiftMinutes = (t: ShiftTime) => { const s = mins(t.start), e = mins(t.end); return e > s ? e - s : e + 1440 - s; };
 
 /** The shift whose time it is in Hargeisa right now (e.g. Morning 06:00–14:00; Night may cross midnight). */
-function shiftAt(times: ShiftTime[], at = Date.now()): ShiftTime | null {
+export function shiftAt(times: ShiftTime[], at = Date.now()): ShiftTime | null {
   const d = new Date(at + EAT);
   const m = d.getUTCHours() * 60 + d.getUTCMinutes();
   return times.find((t) => { const s = mins(t.start), e = mins(t.end); return s < e ? m >= s && m < e : m >= s || m < e; }) ?? null;
@@ -49,16 +60,25 @@ function scheduledEnd(times: ShiftTime[], name: string, openedAt: string): strin
   return new Date(Math.min(end, opened + length)).toISOString();
 }
 
-export async function getShiftTimes(ctx: Ctx) {
-  bizScope(ctx, B);
-  const times = await shiftTimes(ctx.db);
-  return { times, now: shiftAt(times)?.name ?? null };
+function scheduleBusiness(v: unknown) {
+  const b = String(v || B);
+  if (!SCHEDULE_BUSINESSES.includes(b)) throw bad('Shift times are set for the fuel station and the restaurant');
+  return b;
 }
 
+export async function getShiftTimes(ctx: Ctx) {
+  const business = scheduleBusiness(ctx.url.searchParams.get('business'));
+  bizScope(ctx, business);
+  const times = await shiftTimesOf(ctx.db, business);
+  return { business, times, now: shiftAt(times)?.name ?? null };
+}
+
+/** The Admin decides the shifts: how many (none to 12), each one's name, start and end (Hargeisa time). */
 export async function setShiftTimes(ctx: Ctx) {
-  requireBiz(ctx, B, 'catalog');
+  const business = scheduleBusiness(ctx.body.business);
+  requireBiz(ctx, business, 'catalog');   // the Branch Admin and the Super Admin
   const list = Array.isArray(ctx.body.times) ? ctx.body.times : [];
-  if (!list.length || list.length > 6) throw bad('Add between 1 and 6 shifts');
+  if (list.length > MAX_SHIFTS) throw bad(`Up to ${MAX_SHIFTS} shifts`);
   const times: ShiftTime[] = list.map((t: any) => {
     const name = String(t.name ?? '').trim();
     if (!name || name.length > 20) throw bad('Each shift needs a name (up to 20 letters)');
@@ -67,9 +87,17 @@ export async function setShiftTimes(ctx: Ctx) {
     return { name, start: t.start, end: t.end };
   });
   if (new Set(times.map((t) => t.name.toLowerCase())).size !== times.length) throw bad('Each shift needs its own name');
+  // Shifts may leave gaps (e.g. closed at night) but must not overlap: then "the shift now" is always clear.
+  const owner = new Array<string | undefined>(1440);
+  for (const t of times) {
+    for (let k = 0, m = mins(t.start); k < shiftMinutes(t); k++, m = (m + 1) % 1440) {
+      if (owner[m]) throw bad(`${owner[m]} and ${t.name} overlap. Change their times so one ends before the other starts.`);
+      owner[m] = t.name;
+    }
+  }
   const tx = new Tx(ctx.db, ctx.user);
-  tx.run(`INSERT INTO app_settings (key, value) VALUES ('fuel_shift_times', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, JSON.stringify(times));
-  tx.audit('set_shift_times', 'fuel_shift_times', null, B, { times });
+  tx.run(`INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, timesKey(business), JSON.stringify(times));
+  tx.audit('set_shift_times', timesKey(business), null, business, { times });
   return tx.commit(idemKey(ctx), { times });
 }
 
@@ -100,6 +128,21 @@ function decorate(s: any, t: Totals | undefined, times: ShiftTime[]) {
     duration_min: Math.round(((s.closed_at ? Date.parse(s.closed_at) : Date.now()) - Date.parse(s.opened_at)) / 60000) };
 }
 
+// Sales at the fuel station record what they sell without seeing the money figures:
+// totals, money per method, debts and the amounts of past sales are removed before
+// anything is sent to them (the Branch Admin and the Super Admin see everything).
+const MONEY_FIELDS = ['sold', 'debts', 'by_method'];
+const SALE_MONEY = ['amount', 'slsh_amount', 'unit_price', 'unit_cost', 'rate'];
+function hideShiftMoney<T extends Record<string, any> | null>(s: T): T {
+  if (!s) return s;
+  const c: any = { ...s, money_hidden: true };
+  for (const k of MONEY_FIELDS) c[k] = null;
+  return c;
+}
+function hideSaleMoney(rows: any[]) {
+  return rows.map((r) => { const c: any = { ...r }; for (const k of SALE_MONEY) c[k] = null; return c; });
+}
+
 async function salesOf(db: D1Database, shiftId: string) {
   return all(db, `SELECT f.*, i.unit AS item_unit, pm.name AS method_name, cu.name AS customer_name, u.full_name AS created_by_name, v.full_name AS voided_by_name
     FROM duty_sales f LEFT JOIN fuel_items i ON i.id = f.item_id LEFT JOIN payment_methods pm ON pm.id = f.method_id LEFT JOIN customers cu ON cu.id = f.customer_id
@@ -125,19 +168,21 @@ export async function current(ctx: Ctx) {
   const live = can(ctx.user, 'reports', B) ? openRows.map((s) => decorate(s, t.get(s.id), times)) : [];
   const last = mine ? null : await first<any>(ctx.db, `${SHIFT_SELECT} WHERE s.business_id = ? AND s.user_id = ? AND s.status = 'closed' ORDER BY s.closed_at DESC LIMIT 1`, B, ctx.user.id);
   const lastT = last ? (await totals(ctx.db, 's.id = ?', last.id)).get(last.id) : undefined;
-  return {
-    rate, times, suggested: shiftAt(times)?.name ?? null, owner: ctx.user.owner,
+  const money = seesMoney(ctx.user, B);
+  const out = {
+    rate, times, suggested: shiftAt(times)?.name ?? null, owner: ctx.user.owner, seesMoney: money,
     mine: mine ? decorate(mine, t.get(mine.id), times) : null,
     sales: mine ? await salesOf(ctx.db, mine.id) : [],
     last: last ? decorate(last, lastT, times) : null,
     live,
   };
+  if (!money) { out.mine = hideShiftMoney(out.mine); out.last = hideShiftMoney(out.last); out.sales = hideSaleMoney(out.sales); }
+  return out;
 }
 
 // ── Doing ───────────────────────────────────────────────────────
 export async function openShift(ctx: Ctx) {
-  requireBiz(ctx, B, 'fuel');
-  if (ctx.user.owner) throw bad('The owner does not work shifts. Salesmen open their own shifts.');
+  requireBiz(ctx, B, 'fuel');   // Sales, the Branch Admin and the Super Admin can each work a shift
   const date = today();
   await assertDayOpen(ctx.db, B, date);
   if (await first(ctx.db, `SELECT id FROM duty_shifts WHERE business_id = ? AND user_id = ? AND status = 'open'`, B, ctx.user.id)) throw new HttpError(409, 'You already have an open shift. Close it first.');
@@ -278,7 +323,8 @@ export async function listShifts(ctx: Ctx) {
     all(ctx.db, 'SELECT id, name FROM payment_methods WHERE active = 1 ORDER BY sort'),
   ]);
   const t = await totals(ctx.db, `s.business_id = ? AND s.entry_date BETWEEN ? AND ?${filter}`, B, from, to, ...extra);
-  return { from, to, methods, shifts: rows.map((s) => decorate(s, t.get(s.id), times)) };
+  const shifts = rows.map((s) => decorate(s, t.get(s.id), times));
+  return { from, to, methods, seesMoney: seesMoney(ctx.user, B), shifts: seesMoney(ctx.user, B) ? shifts : shifts.map(hideShiftMoney) };
 }
 
 export async function getShift(ctx: Ctx) {
@@ -287,6 +333,7 @@ export async function getShift(ctx: Ctx) {
   if (!s) throw new HttpError(404, 'Not found');
   if (s.user_id !== ctx.user.id) requireBiz(ctx, B, 'reports');
   const [t, sales, times, methods] = await Promise.all([totals(ctx.db, 's.id = ?', s.id), salesOf(ctx.db, s.id), shiftTimes(ctx.db), all(ctx.db, 'SELECT id, name FROM payment_methods WHERE active = 1 ORDER BY sort')]);
+  if (!seesMoney(ctx.user, B)) return { ...hideShiftMoney(decorate(s, t.get(s.id), times)), sales: hideSaleMoney(sales), methods };
   return { ...decorate(s, t.get(s.id), times), sales, methods };
 }
 

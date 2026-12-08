@@ -29,7 +29,7 @@ async function receipts(ctx: Ctx, business: string, b: any) {
 }
 
 export async function createShift(ctx: Ctx) {
-  const business = requireBiz(ctx, 'fuel', 'fuel');
+  const business = requireBiz(ctx, 'fuel', 'stock');   // old pump readings: they change the litres in the tanks (Admin only)
   const b = ctx.body;
   const date = entryDate(b.date);
   await assertDayOpen(ctx.db, business, date);
@@ -98,7 +98,7 @@ export async function createShift(ctx: Ctx) {
 }
 
 export async function listShifts(ctx: Ctx) {
-  bizScope(ctx, 'fuel');
+  bizScope(ctx, 'fuel', 'reports');   // litres and money: Admin only
   const from = ctx.url.searchParams.get('from') || today(-30);
   const to = ctx.url.searchParams.get('to') || today();
   return all(ctx.db,
@@ -107,7 +107,7 @@ export async function listShifts(ctx: Ctx) {
 }
 
 export async function getShift(ctx: Ctx) {
-  bizScope(ctx, 'fuel');
+  bizScope(ctx, 'fuel', 'reports');   // litres and money: Admin only
   const s = await first<any>(ctx.db, `SELECT s.*, u.full_name AS created_by_name, v.full_name AS voided_by_name FROM fuel_shifts s
     JOIN users u ON u.id = s.created_by LEFT JOIN users v ON v.id = s.voided_by WHERE s.id = ?`, ctx.params.id);
   if (!s) throw new HttpError(404, 'Shift not found');
@@ -150,7 +150,7 @@ export async function voidShift(ctx: Ctx) {
 
 /** A physical dip of a tank. The gap from the book stock is recorded and costed. */
 export async function createDip(ctx: Ctx) {
-  const business = requireBiz(ctx, 'fuel', 'fuel');
+  const business = requireBiz(ctx, 'fuel', 'stock');   // a tank dip corrects the litres (Admin only)
   const b = ctx.body;
   const date = entryDate(b.date);
   await assertDayOpen(ctx.db, business, date);
@@ -178,7 +178,7 @@ export async function createDip(ctx: Ctx) {
 }
 
 export async function listDips(ctx: Ctx) {
-  bizScope(ctx, 'fuel');
+  bizScope(ctx, 'fuel', 'reports');   // litres and money: Admin only
   return all(ctx.db, `SELECT d.*, t.name AS tank_name, p.name AS fuel_name, u.full_name AS created_by_name FROM tank_dips d
     JOIN fuel_tanks t ON t.id = d.tank_id JOIN products p ON p.id = t.product_id JOIN users u ON u.id = d.created_by
     ORDER BY d.entry_date DESC, d.created_at DESC LIMIT 200`);
@@ -189,7 +189,7 @@ export async function listDips(ctx: Ctx) {
  * by the meters, ± dip variances = book stock at the end; and the last dip.
  */
 export async function reconciliation(ctx: Ctx) {
-  bizScope(ctx, 'fuel');
+  bizScope(ctx, 'fuel', 'reports');   // litres and money: Admin only
   const from = ctx.url.searchParams.get('from') || today(-6);
   const to = ctx.url.searchParams.get('to') || today();
   const tanks = await all<any>(ctx.db,

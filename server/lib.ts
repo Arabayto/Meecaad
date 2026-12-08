@@ -56,9 +56,11 @@ export const BIZ_ROLE_PERMS: Record<BizRole, Record<string, Perm[]>> = {
     store: ['sell', 'stock', 'purchase', 'expense', 'close', 'void', 'catalog', 'reports', 'team'],
     fuel: ['fuel', 'stock', 'purchase', 'expense', 'void', 'catalog', 'reports', 'team'],
   },
-  // Sales: sells, records small expenses, keeps the shelf / fuel stock, checks the day's money (Xisaab Xidh in the store).
-  staff: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'stock', 'expense'] },
-  cashier: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'stock', 'expense'] },   // old name of Sales
+  // Sales: sells, records small expenses, keeps the shelf, checks the day's money (Xisaab Xidh in the store).
+  // At the fuel station Sales only sell and record expenses: prices, litres in stock and the money
+  // figures stay with the Branch Admin and the Super Admin.
+  staff: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'expense'] },
+  cashier: { restaurant: ['sell', 'expense'], store: ['sell', 'stock', 'close'], fuel: ['fuel', 'expense'] },   // old name of Sales
 };
 
 export function permsIn(user: User, business: string): Perm[] {
@@ -71,6 +73,15 @@ export function permsIn(user: User, business: string): Perm[] {
 export function can(user: User, perm: Perm, business?: string) {
   if (business) return permsIn(user, business).includes(perm);
   return user.owner ? true : user.businesses.some((b) => permsIn(user, b).includes(perm));
+}
+
+/**
+ * May this person see the money of a business (totals, costs, stock values, debts)?
+ * At the fuel station only the Branch Admin and the Super Admin do; Sales there record
+ * what they sell without seeing the figures. Elsewhere nothing changes.
+ */
+export function seesMoney(user: User, business: string) {
+  return business !== 'fuel' || can(user, 'reports', business);
 }
 
 /** Throws unless the user holds `perm` in `business`. Returns the business id. */

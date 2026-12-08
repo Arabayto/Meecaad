@@ -9,20 +9,48 @@ export class ApiError extends Error {
 let onUnauthorized: (() => void) | null = null;
 export const setUnauthorizedHandler = (fn: () => void) => { onUnauthorized = fn; };
 
+// On mobile data a request can hang for minutes with no answer. It is stopped after a while with a
+// clear message instead (reading is tried once more by itself; saving is not repeated blindly, and a
+// repeated save is harmless anyway thanks to the Idempotency-Key).
+const READ_TIMEOUT = 20_000;
+const SAVE_TIMEOUT = 30_000;
+const SLOW = 'The connection is too slow or was lost. Check the internet (mobile data or Wi-Fi) and try again — nothing is saved twice.';
+const OFFLINE = 'No connection. Check the internet and try again — nothing is saved twice.';
+
+async function send(method: string, path: string, headers: Record<string, string>, body: string | undefined): Promise<Response> {
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), method === 'GET' ? READ_TIMEOUT : SAVE_TIMEOUT) : null;
+  try {
+    return await fetch('/api' + path, { method, headers, credentials: 'same-origin', body, signal: ctl?.signal, cache: 'no-store' });
+  } catch (e: any) {
+    throw new ApiError(0, e?.name === 'AbortError' ? SLOW : OFFLINE);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function request<T>(method: string, path: string, body?: unknown, key?: string): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Requested-With': 'meecaad' };
   if (method === 'POST') headers['Idempotency-Key'] = key ?? crypto.randomUUID();
+  const payload = body === undefined ? undefined : JSON.stringify(body);
   let res: Response;
   try {
-    res = await fetch('/api' + path, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body) });
-  } catch {
-    throw new ApiError(0, 'No connection. Check the internet and try again — nothing is saved twice.');
+    res = await send(method, path, headers, payload);
+  } catch (e) {
+    // Reading again is always safe; a save is retried with the same key (the server answers it once).
+    if (method !== 'GET' && !path.startsWith('/auth/login')) throw e;
+    await new Promise((r) => setTimeout(r, 1200));
+    res = await send(method, path, headers, payload);
   }
   const data = await res.json().catch(() => null);
   if (res.status === 401 && !path.startsWith('/auth/')) onUnauthorized?.();
-  if (!res.ok) throw new ApiError(res.status, data?.message ?? `Error ${res.status}`);
+  // A gateway error page (5xx without our JSON) means the server could not be reached properly.
+  if (!res.ok) throw new ApiError(res.status, data?.message ?? (res.status >= 500 ? 'The server could not be reached. Try again in a moment.' : `Error ${res.status}`));
   return data as T;
 }
+
+/** True when an error means "no connection / too slow" rather than an answer from the server. */
+export const isConnectionError = (e: unknown) => e instanceof ApiError && e.status === 0;
 
 export const get = <T = any>(path: string, params?: Record<string, string | undefined>) => {
   const qs = params ? new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]).toString() : '';

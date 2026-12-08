@@ -1,7 +1,7 @@
 // WhatsApp debt reminders (store, restaurant, fuel station). The app opens WhatsApp (wa.me) with the
 // message ready; staff press Send there. Each reminder is recorded (who, when, what was owed), so the
 // customer list shows when someone was last reminded. A reminder changes no balance.
-import { BUSINESSES, HttpError, Tx, all, bad, can, first, idemKey, newId, nowIso, partyIn, slshOwed, str, type Ctx } from './lib';
+import { BUSINESSES, HttpError, Tx, all, bad, can, first, idemKey, newId, nowIso, partyIn, seesMoney, slshOwed, str, type Ctx } from './lib';
 
 // The default message, in Somali then English. {name} {amount} {usd} {slsh} {business} are filled in.
 export const DEFAULT_TEMPLATE = [
@@ -15,7 +15,9 @@ export const DEFAULT_COUNTRY = '252';
 
 /** Who may send debt reminders in a business: whoever sells (gives credit) there, or reads its reports. */
 function mayRemind(ctx: Ctx, business: string) {
-  return ctx.user.businesses.includes(business) && (can(ctx.user, 'sell', business) || can(ctx.user, 'fuel', business) || can(ctx.user, 'reports', business));
+  // A reminder states what the customer owes, so fuel station Sales (who do not see the money) do not send them.
+  return ctx.user.businesses.includes(business) && seesMoney(ctx.user, business)
+    && (can(ctx.user, 'sell', business) || can(ctx.user, 'fuel', business) || can(ctx.user, 'reports', business));
 }
 function business(ctx: Ctx, v: unknown) {
   const b = String(v ?? '');

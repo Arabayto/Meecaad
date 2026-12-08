@@ -4,6 +4,7 @@ import { get, patch } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { RateSettings } from '../components/RateSettings';
 import { ReminderSettings } from '../components/WhatsAppReminder';
+import { ShiftTimes } from '../components/ShiftTimes';
 import { Field, PageHeader, useLoad, useSubmit } from '../components/ui';
 
 /** Store / restaurant settings: this business's exchange rate (1 USD = ? SLSH); restaurant: takeaway charges. */
@@ -11,9 +12,10 @@ export function BusinessSettings() {
   const { business, businessName } = useAuth();
   return (
     <div className="module-page">
-      <PageHeader icon={<Settings size={22} />} title="Settings" subtitle={`Exchange rate${business === 'restaurant' ? ', takeaway charges' : ''} and the WhatsApp reminder message for ${businessName(business)}`} />
+      <PageHeader icon={<Settings size={22} />} title="Settings" subtitle={`Exchange rate${business === 'restaurant' ? ', takeaway charges, shifts' : ''} and the WhatsApp reminder message for ${businessName(business)}`} />
       <RateSettings business={business!} />
       {business === 'restaurant' && <TakeawayCharges />}
+      {business === 'restaurant' && <ShiftTimes business="restaurant" />}
       <ReminderSettings business={business!} />
     </div>
   );
