@@ -8,6 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { PageSkeleton } from '../components/LoadingSpinner';
+import { ShiftTimes } from '../components/ShiftTimes';
 import { DateRange, ErrorBox, Field, Money, MoneyInput, PageHeader, ReasonModal, Stat, fmtTime, useFilters, useLoad, useSubmit } from '../components/ui';
 
 const R = 'restaurant';
@@ -186,14 +187,33 @@ function ShiftSlip({ slip, onClose }: { slip: any; onClose: () => void }) {
 // ── Closings (owner / manager) ─────────────────────────────────
 const TABS = [['shifts', 'Shifts'], ['open', 'Not closed yet'], ['days', 'Days'], ['cashiers', 'Cashiers'], ['periods', 'Months & years']] as const;
 
-export function ClosingsPage() {
+/**
+ * The restaurant's Shifts section (Branch Admin / Super Admin): the shift hours the Admin set (changed here or in
+ * Settings), then every closing. The same closings also sit under Finance.
+ */
+export function RestaurantShiftsPage() {
+  const { can } = useAuth();
+  const now = useLoad(() => get('/shift-times', { business: R }), []);
+  const times: { name: string; start: string; end: string }[] = now.data?.times ?? [];
+  return (
+    <div className="module-page">
+      <PageHeader icon={<ClipboardCheck size={22} />} title="Shifts" subtitle="The restaurant's shifts and working hours, every shift closing, and who has not closed yet" />
+      {can('catalog') ? <ShiftTimes business="restaurant" />
+        : <div className="mc-note">{times.length ? `Shifts: ${times.map((t) => `${t.name} ${t.start}–${t.end}`).join(' · ')}` : 'No shift hours set: a shift runs from one closing to the next.'}</div>}
+      <ClosingsPage embedded />
+    </div>
+  );
+}
+
+export function ClosingsPage({ embedded = false }: { embedded?: boolean }) {
   const { today } = useAuth();
   const [tab, setTab] = useState<(typeof TABS)[number][0]>('shifts');
   const [from, setFrom] = useState(today.slice(0, 8) + '01');
   const [to, setTo] = useState(today);
   return (
-    <div className="module-page">
-      <PageHeader icon={<CalendarCheck size={22} />} title="Closings" subtitle="Every shift closing, who handed over what, and month / year closing" />
+    <div className={embedded ? 'form-stack' : 'module-page'}>
+      {embedded ? <h3 className="dash-title">Shift closings</h3>
+        : <PageHeader icon={<CalendarCheck size={22} />} title="Closings" subtitle="Every shift closing, who handed over what, and month / year closing" />}
       <div className="scope-tabs">
         {TABS.map(([k, l]) => <button key={k} type="button" className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{l}</button>)}
       </div>

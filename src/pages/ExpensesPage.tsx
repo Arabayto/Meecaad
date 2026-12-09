@@ -40,12 +40,14 @@ export function ExpensesPage() {
   const [search, setSearch] = useState('');
   const { run, busy } = useSubmit();
 
-  const cents = rate ? Math.round(((Number(amount.replace(/,/g, '')) || 0) / rate) * 100) : toCents(amount);
+  const slshTyped = Number(amount.replace(/,/g, '')) || 0;
+  const cents = rate ? Math.max(slshTyped > 0 ? 1 : 0, Math.round((slshTyped / rate) * 100)) : toCents(amount);
   const missing = !category ? 'Choose the category' : !(cents > 0) ? 'Type the amount' : owed && !supplier ? 'Choose who it is owed to' : '';
   const save = async () => {
     const r = await run((key) => post('/expenses/batch', {
       business, date,
-      items: [{ category, description: note, amount: cents, method: owed ? undefined : method, supplier: owed ? supplier : undefined }],
+      // Restaurant: the Shillings as typed (the server keeps them and works out the dollars at that day's rate).
+      items: [{ category, description: note, ...(rate ? { amountSlsh: slshTyped } : { amount: cents }), method: owed ? undefined : method, supplier: owed ? supplier : undefined }],
     }, key), 'Expense saved');
     if (r) { setAmount(''); setNote(''); setCategory(''); setOwed(false); setSupplier(''); list.reload(); }
   };
@@ -53,10 +55,15 @@ export function ExpensesPage() {
   const all = list.data ?? [];
   const recorded = all.filter((e: any) => e.status === 'completed');
   const total = recorded.reduce((s: number, e: any) => s + e.amount, 0);
-  const byCat = Object.entries(recorded.reduce((acc: Record<string, number>, e: any) => ({ ...acc, [e.category]: (acc[e.category] ?? 0) + e.amount }), {}))
-    .sort((a, b) => (b[1] as number) - (a[1] as number));
+  // Restaurant: Shillings as they were typed (older records without them: at today's rate).
+  const slOf = (e: any) => e.amount_slsh ?? (rate ? Math.round((e.amount / 100) * rate) : 0);
+  const totalSl = recorded.reduce((s: number, e: any) => s + slOf(e), 0);
+  const byCat = Object.entries<[number, number]>(recorded.reduce((acc: Record<string, [number, number]>, e: any) => {
+    const [c, sh] = acc[e.category] ?? [0, 0];
+    return { ...acc, [e.category]: [c + e.amount, sh + slOf(e)] as [number, number] };
+  }, {})).sort((a, b) => b[1][0] - a[1][0]);
   const shown = all.filter((e: any) => !search || `${e.category} ${e.description ?? ''} ${e.created_by_name}`.toLowerCase().includes(search.toLowerCase()));
-  const show = (c: number) => (rate ? <>{sl((c / 100) * rate)}<div className="small muted">{money(c)}</div></> : <Money c={c} />);
+  const show = (e: any) => (rate || e.amount_slsh != null ? <>{sl(slOf(e))}<div className="small muted">{money(e.amount)}</div></> : <Money c={e.amount} />);
 
   return (
     <div className="module-page">
@@ -104,10 +111,10 @@ export function ExpensesPage() {
 
       {/* What was spent */}
       <div className="panel">
-        <div className="panel__header"><div><p>{from} to {to}</p><h2>{rate ? sl((total / 100) * rate) : money(total)} spent{rate ? ` · ${money(total)}` : ''}</h2></div>
+        <div className="panel__header"><div><p>{from} to {to}</p><h2>{rate ? sl(totalSl) : money(total)} spent{rate ? ` · ${money(total)}` : ''}</h2></div>
           <DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /></div>
         <div className="kv" style={{ maxWidth: 520 }}>
-          {byCat.map(([c, v]) => <Fragment key={c}><span>{c}</span><span>{rate ? `${sl(((v as number) / 100) * rate)} · ${money(v as number)}` : money(v as number)}</span></Fragment>)}
+          {byCat.map(([c, [v, vs]]) => <Fragment key={c}><span>{c}</span><span>{rate ? `${sl(vs)} · ${money(v)}` : money(v)}</span></Fragment>)}
           {!byCat.length && <span className="muted">No expenses in this period.</span>}
         </div>
       </div>
@@ -126,7 +133,7 @@ export function ExpensesPage() {
                   <td className="small">{e.entry_date}<div className="muted">{fmtTime(e.created_at)}</div></td>
                   <td><strong>{e.category}</strong>{e.description && <div className="small muted">{e.description}</div>}
                     {e.status === 'voided' && <div><StatusBadge label="Cancelled" tone="red" /> <span className="small muted">{e.void_reason}</span></div>}</td>
-                  <td className="num">{show(e.amount)}</td>
+                  <td className="num">{show(e)}</td>
                   <td className="small">{e.method_name ?? `Owed to ${e.supplier_name}`}<div className="muted show-tab">{e.created_by_name}</div></td>
                   <td className="small hide-tab">{e.created_by_name}</td>
                   <td>{can('void') && e.status === 'completed' && <button type="button" className="btn btn-ghost btn-xs btn-danger-text" onClick={() => setVoiding(e)}>Cancel</button>}</td>
@@ -143,7 +150,7 @@ export function ExpensesPage() {
         </Modal>
       )}
       {voiding && <ReasonModal open onClose={() => setVoiding(null)} title="Cancel expense?" action={`/expenses/${voiding.id}/void`} confirmLabel="Cancel expense"
-        message={<>{voiding.category}: {money(voiding.amount)} on {voiding.entry_date}. The money is put back and the expense reversed.</>} onDone={list.reload} />}
+        message={<>{voiding.category}: {voiding.amount_slsh != null ? `${sl(voiding.amount_slsh)} (${money(voiding.amount)})` : money(voiding.amount)} on {voiding.entry_date}. The money is put back and the expense reversed.</>} onDone={list.reload} />}
     </div>
   );
 }

@@ -10,7 +10,7 @@ import { XisaabPage } from './pages/XisaabPage';
 import { FinancePage } from './pages/FinancePage';
 import { StoreSalesPage } from './pages/StoreSalesPage';
 import { RestaurantDashboard, RestaurantReports } from './pages/RestaurantReports';
-import { ClosingsPage, ShiftPage } from './pages/ShiftPage';
+import { ClosingsPage, RestaurantShiftsPage, ShiftPage } from './pages/ShiftPage';
 import { OwnerOverview, OwnerReports } from './pages/OwnerPages';
 import { StoreReports } from './pages/StoreReports';
 import { SalesPage } from './pages/SalesPage';
@@ -121,6 +121,7 @@ function PortalPage() {
     shift: [['sell'], <ShiftPage />],
     users: [['team'], <UsersPage />],
     closings: [['reports'], <ClosingsPage />],
+    shifts: [['reports'], <RestaurantShiftsPage />],
     settings: [['catalog'], <BusinessSettings />],
   } : p === 'fuel' ? {
     // The fuel station: sales (open shift → sales → xisaab xidh), shifts, credit customers, reports, settings.

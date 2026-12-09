@@ -18,6 +18,7 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     { label: 'Dashboard', path: '/', icon: Home, perms: ['reports'] },
     { label: 'Point of Sale', path: '/pos', icon: ShoppingCart, perms: ['sell'] },   // orders, payment and sales history on one page
     { label: 'Close My Shift', path: '/shift', icon: Wallet, perms: ['sell'] },   // everyone who sells, the Super Admin too
+    { label: 'Shifts', path: '/shifts', icon: ClipboardCheck, perms: ['reports'] },   // shift hours and every closing (Admins)
     { label: 'Menu', path: '/menu', icon: Coffee, perms: ['catalog'] },
     { label: 'Expenses', path: '/expenses', icon: ShoppingBag, perms: ['expense'] },
     { label: 'Customers & Debts', path: '/customers', icon: UserCheck, perms: ['sell', 'reports'] },

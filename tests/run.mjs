@@ -1668,6 +1668,28 @@ try {
     assert.equal((await owner.get('/customers?business=fuel')).find((c) => c.id === fid).balance, 900, 'the Admin still sees it');
   });
 
+  await step('restaurant expenses keep the Shillings as typed (not converted back from rounded dollars)', async () => {
+    const day = '2026-01-03';
+    await owner.post('/rates', { business: 'restaurant', rate: 8500, date: day });
+    const cash = client();
+    await cash.post('/auth/login', { username: 'cashier1', password: 'till-pass-7' });
+    const typed = [20000, 500, 40];
+    const r = await owner.post('/expenses/batch', { business: 'restaurant', date: day, items: typed.map((n) => ({ category: 'Water', amountSlsh: n, method: 'cash' })) });
+    const list = await owner.get(`/expenses?business=restaurant&from=${day}&to=${day}`);
+    const mine = r.ids.map((id) => list.find((e) => e.id === id));
+    assert.deepEqual(mine.map((e) => e.amount_slsh), typed, 'Shillings exactly as typed');
+    assert.deepEqual(mine.map((e) => e.amount), [235, 6, 1], 'the books: dollars at that day\'s rate, a small bill at least 1 cent');
+    // A later rate does not change what was spent in Shillings.
+    await owner.post('/rates', { business: 'restaurant', rate: 9000, date: '2026-01-04' });
+    const later = await owner.get(`/expenses?business=restaurant&from=${day}&to=${day}`);
+    assert.deepEqual(r.ids.map((id) => later.find((e) => e.id === id).amount_slsh), typed);
+    assert.equal((await owner.call('POST', '/expenses', { business: 'restaurant', date: day, category: 'Water', amountSlsh: '12.5', method: 'cash' })).status, 400, 'whole Shillings');
+    // Dollars still work, and the other businesses are unchanged.
+    const usd = await owner.post('/expenses', { business: 'store', category: 'Rent', amount: 1500, method: 'cash' });
+    assert.equal((await owner.get('/expenses?business=store')).find((e) => e.id === usd.id).amount_slsh, null);
+    for (const id of r.ids) await owner.post(`/expenses/${id}/void`, { reason: 'test' });
+  });
+
   await step('more than 100 open orders, a big cart and a broad search still work (the database allows 100 values per query)', async () => {
     const p = (await owner.post('/products', { business: 'restaurant', name: 'Shaah 101', kind: 'menu', salePrice: 50 })).id;
     const before = (await owner.get('/restaurant/orders')).length;

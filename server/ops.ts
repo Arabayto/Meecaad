@@ -421,7 +421,16 @@ async function expenseHead(ctx: Ctx) {
 
 /** Validates one expense and adds it (record, journal entry, audit) to the batch. */
 async function addExpense(ctx: Ctx, tx: Tx, business: string, date: string, b: any) {
-  const amount = cents(b.amount, 'Amount', { min: 1 });
+  // The restaurant types expenses in Shillings: kept exactly as typed; the books get the dollars at that day's rate
+  // (at least 1 cent, so a small bill such as 40 SLSH is not refused).
+  let amountSlsh: number | null = null;
+  let amount: number;
+  if (business === 'restaurant' && b.amountSlsh !== undefined && b.amountSlsh !== null && b.amountSlsh !== '') {
+    amountSlsh = shillings(b.amountSlsh, 'Amount');
+    const rate = await rateOf(ctx.db, business, date);
+    if (!rate) throw bad('Set the exchange rate first (Settings), then record the expense in Shillings');
+    amount = Math.max(1, Math.round((amountSlsh / rate) * 100));
+  } else amount = cents(b.amount, 'Amount', { min: 1 });
   let category = str(b.category, 'Category', { required: true, max: 60 })!;
   // A business with a list of expense categories must use one of them.
   const listed = await all<{ name: string }>(ctx.db, 'SELECT name FROM expense_categories WHERE business_id = ? AND active = 1', business);
@@ -436,13 +445,13 @@ async function addExpense(ctx: Ctx, tx: Tx, business: string, date: string, b: a
   if (!method && !supplier) throw bad('Choose how it was paid, or the supplier it is owed to');
   const description = str(b.description, 'Description', { max: 300 });
   const id = newId();
-  tx.run(`INSERT INTO expenses (id, business_id, entry_date, category, description, amount, method_id, supplier_id, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-    id, business, date, category, description, amount, method, supplier?.id, ctx.user.id, nowIso());
+  tx.run(`INSERT INTO expenses (id, business_id, entry_date, category, description, amount, method_id, supplier_id, created_by, created_at, amount_slsh) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    id, business, date, category, description, amount, method, supplier?.id, ctx.user.id, nowIso(), amountSlsh);
   tx.journal({ business, date, type: 'expense', refType: 'expense', refId: id, memo: `Expense: ${category}${description ? ` — ${description}` : ''}${method ? '' : ` (owed to ${supplier!.name})`}`, amount }, [
     { account: 'expense', amount, category },
     method ? { account: 'cash', amount: -amount, method } : { account: 'payable', amount: -amount, supplier: supplier!.id },
   ]);
-  tx.audit('create', 'expense', id, business, { amount, category });
+  tx.audit('create', 'expense', id, business, { amount, category, ...(amountSlsh ? { slsh: amountSlsh } : {}) });
   return id;
 }
 
