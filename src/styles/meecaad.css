@@ -556,3 +556,12 @@
   .shift-times__row > button { grid-column: 3; grid-row: 1; }
   .shift-times__len { grid-column: 1 / -1; }
 }
+
+/* Super Admin: one admin login per department, side by side */
+.dept-admins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.dept-admin { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; min-width: 0; }
+.dept-admin a { word-break: break-all; }
+.dept-admin__who { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 10px; background: var(--surface-2, #f6f8f6); border-radius: 10px; }
+.dept-admin__who > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.dept-admin__who > .btn { flex: none; width: auto; }
+@media (max-width: 1024px) { .dept-admins { grid-template-columns: 1fr; } }

@@ -251,6 +251,12 @@ export async function listUsers(ctx: Ctx) {
   }));
 }
 
+function validUsername(v: unknown) {
+  const username = str(v, 'Username', { required: true, max: 60 })!;
+  if (!/^[a-zA-Z0-9._-]{3,60}$/.test(username)) throw bad('Username: at least 3 letters or numbers (no spaces)');
+  return username;
+}
+
 export async function createUser(ctx: Ctx) {
   const b = ctx.body;
   const scope = teamScope(ctx);
@@ -259,8 +265,7 @@ export async function createUser(ctx: Ctx) {
   const a = access(owner, b.access);
   if (scope && a.some(([biz, r]) => !scope.includes(biz) || r !== 'staff')) throw new HttpError(403, 'A Branch Admin adds Sales people to their own business only');
   const id = newId();
-  const username = str(b.username, 'Username', { required: true, max: 60 })!;
-  if (!/^[a-zA-Z0-9._-]{3,60}$/.test(username)) throw bad('Username: at least 3 letters or numbers (no spaces)');
+  const username = validUsername(b.username);
   if (await first(ctx.db, 'SELECT id FROM users WHERE username = ?', username)) throw new HttpError(409, 'This username is already taken');
   const tx = new Tx(ctx.db, ctx.user);
   tx.run(`INSERT INTO users (id, username, full_name, phone, role, password_hash, created_at, created_by, password_changed_at) VALUES (?,?,?,?,?,?,?,?,?)`,
@@ -281,6 +286,13 @@ export async function updateUser(ctx: Ctx) {
     await assertInTeam(ctx, scope, id);
     if (b.owner !== undefined && bool(b.owner)) throw new HttpError(403, 'Only the Super Admin makes owners');
   }
+  // The Super Admin may change anyone's username, their own too (e.g. the owner's, or a department admin's).
+  let username: string = existing.username;
+  if (b.username !== undefined && String(b.username).trim() !== existing.username) {
+    if (scope) throw new HttpError(403, 'Only the Super Admin changes usernames');
+    username = validUsername(b.username);
+    if (await first(ctx.db, 'SELECT id FROM users WHERE username = ? AND id <> ?', username, id)) throw new HttpError(409, 'This username is already taken');
+  }
   const owner = b.owner === undefined ? existing.role === 'owner' : bool(b.owner);
   const before = await all<any>(ctx.db, 'SELECT business_id, role FROM user_businesses WHERE user_id = ?', id);
   let wanted = b.access ?? Object.fromEntries(before.map((l) => [l.business_id, l.role]));
@@ -299,17 +311,18 @@ export async function updateUser(ctx: Ctx) {
   }
   const changedAccess = JSON.stringify(Object.fromEntries(a)) !== JSON.stringify(Object.fromEntries(before.map((l) => [l.business_id, l.role]))) || owner !== (existing.role === 'owner');
   const tx = new Tx(ctx.db, ctx.user);
-  tx.run('UPDATE users SET full_name = ?, phone = ?, role = ?, active = ? WHERE id = ?',
-    str(b.fullName ?? existing.full_name, 'Full name', { required: true, max: 120 }), str(b.phone ?? existing.phone, 'Phone', { max: 40 }), summaryRole(owner, a), active, id);
+  tx.run('UPDATE users SET full_name = ?, phone = ?, role = ?, active = ?, username = ? WHERE id = ?',
+    str(b.fullName ?? existing.full_name, 'Full name', { required: true, max: 120 }), str(b.phone ?? existing.phone, 'Phone', { max: 40 }), summaryRole(owner, a), active, username, id);
   tx.run('DELETE FROM user_businesses WHERE user_id = ?', id);
   for (const [biz, r] of a) tx.run('INSERT INTO user_businesses (user_id, business_id, role) VALUES (?,?,?)', id, biz, r);
   if (b.password) {
     tx.run('UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL, password_changed_at = ? WHERE id = ?',
-      await hashPassword(validPassword(b.password, existing.username)), nowIso(), id);
+      await hashPassword(validPassword(b.password, username)), nowIso(), id);
   }
   if (b.unlock) tx.run('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?', id);
   if (b.password || !active || changedAccess) tx.run('DELETE FROM sessions WHERE user_id = ?', id);
-  tx.audit('update', 'user', id, null, { owner, access: Object.fromEntries(a), active, passwordReset: Boolean(b.password) });
+  tx.audit('update', 'user', id, null, { owner, access: Object.fromEntries(a), active, passwordReset: Boolean(b.password),
+    ...(username !== existing.username ? { username: { from: existing.username, to: username } } : {}) });
   return tx.commit(null, { id });
 }
 

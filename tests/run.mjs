@@ -1690,6 +1690,41 @@ try {
     for (const id of r.ids) await owner.post(`/expenses/${id}/void`, { reason: 'test' });
   });
 
+  await step('Super Admin: own name and username, one admin login per department', async () => {
+    const boss = client();
+    await owner.post('/users', { fullName: 'Temp Owner', username: 'tempowner', password: 'Temp-owner-77', owner: true });
+    await boss.post('/auth/login', { username: 'tempowner', password: 'Temp-owner-77' });
+    const me = (await boss.get('/bootstrap')).user;
+    // Own name and username: signs in with the new one, the old one no longer works.
+    await boss.patch(`/users/${me.id}`, { fullName: 'Cabdi Owner', username: 'cabdi.owner' });
+    assert.deepEqual([(await boss.get('/bootstrap')).user.full_name, (await boss.get('/bootstrap')).user.username], ['Cabdi Owner', 'cabdi.owner'], 'still signed in, new name');
+    assert.equal((await client().call('POST', '/auth/login', { username: 'tempowner', password: 'Temp-owner-77' })).status, 401);
+    const again = client();
+    await again.post('/auth/login', { username: 'cabdi.owner', password: 'Temp-owner-77' });
+    assert.equal((await boss.call('PATCH', `/users/${me.id}`, { username: 'owner' })).status, 409, 'a taken username');
+    assert.equal((await boss.call('PATCH', `/users/${me.id}`, { username: 'OWNER' })).status, 409, 'any letter case');
+    assert.equal((await boss.call('PATCH', `/users/${me.id}`, { username: 'a b' })).status, 400);
+    // One admin per department, each opening only its department.
+    const ids = {};
+    for (const b of ['restaurant', 'fuel', 'store']) {
+      ids[b] = (await boss.post('/users', { fullName: `${b} admin`, username: `${b}.admin`, password: `${b}-Admin-91`, access: { [b]: 'manager' } })).id;
+      const a = client();
+      await a.post('/auth/login', { username: `${b}.admin`, password: `${b}-Admin-91` });
+      const u = (await a.get('/bootstrap')).user;
+      assert.deepEqual(u.businesses, [b], `${b}: only its own department`);
+      assert.equal((await a.call('GET', '/users')).status, 200, `${b}: manages its sales team`);
+    }
+    // The Super Admin renames a department admin's login; the department admin cannot rename anyone.
+    await boss.patch(`/users/${ids.fuel}`, { username: 'kaalinta.admin', fullName: 'Kaalinta Admin', password: 'Kaalinta-Admin-5' });
+    const k = client();
+    await k.post('/auth/login', { username: 'kaalinta.admin', password: 'Kaalinta-Admin-5' });
+    const pumpId = (await owner.get('/users')).find((u) => u.username === 'pumpstaff').id;
+    assert.equal((await k.call('PATCH', `/users/${pumpId}`, { username: 'renamed' })).status, 403, 'only the Super Admin changes usernames');
+    assert.equal((await k.call('PATCH', `/users/${me.id}`, { fullName: 'x' })).status, 403, 'nor touches the owner');
+    for (const id of Object.values(ids)) await boss.patch(`/users/${id}`, { active: false });
+    await owner.patch(`/users/${me.id}`, { owner: false, access: { store: 'staff' }, active: false });
+  });
+
   await step('more than 100 open orders, a big cart and a broad search still work (the database allows 100 values per query)', async () => {
     const p = (await owner.post('/products', { business: 'restaurant', name: 'Shaah 101', kind: 'menu', salePrice: 50 })).id;
     const before = (await owner.get('/restaurant/orders')).length;
