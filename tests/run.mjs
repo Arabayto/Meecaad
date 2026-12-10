@@ -1725,6 +1725,117 @@ try {
     await owner.patch(`/users/${me.id}`, { owner: false, access: { store: 'staff' }, active: false });
   });
 
+  await step('employee accounts: advances, lost money, forgotten debts, reversal, monthly salary paid and a fresh month', async () => {
+    const users = await owner.get('/users');
+    const cashierId = users.find((u) => u.username === 'cashier1').id;
+    const rmgrId = users.find((u) => u.username === 'rmgr').id;
+    const mgr = client(), cash = client();
+    await mgr.post('/auth/login', { username: 'rmgr', password: 'mgr-key-55' });
+    await cash.post('/auth/login', { username: 'cashier1', password: 'till-pass-7' });
+    const month = today.slice(0, 7);
+    const rate = (await owner.get('/rates?business=restaurant')).current.rate;
+    const acct = async (id) => (await owner.get(`/employees/${id}`)).month;
+
+    // Employees: a salary in dollars or Shillings, optionally linked to their login.
+    const hodan = (await mgr.post('/employees', { business: 'restaurant', name: 'Hodan', job: 'Cashier', salary: 15000, currency: 'USD', user: cashierId })).id;
+    const cali = (await owner.post('/employees', { business: 'restaurant', name: 'Cali', job: 'Cook', salary: 3000000, currency: 'SLSH' })).id;
+    const boss = (await owner.post('/employees', { business: 'restaurant', name: 'Rest Manager', salary: 40000, user: rmgrId })).id;
+    assert.equal((await owner.call('POST', '/employees', { business: 'restaurant', name: 'Twice', user: cashierId })).status, 409, 'one account per login');
+    assert.equal((await cash.call('GET', '/employees?business=restaurant')).status, 403, 'Sales do not see employee accounts');
+    assert.equal((await cash.call('POST', `/employees/${hodan}/entries`, { kind: 'loss', amount: 100, currency: 'USD', note: 'x' })).status, 403);
+
+    // Lost money (needs a note), an advance from the till (an expense in the books), a loss typed in Shillings.
+    assert.equal((await mgr.call('POST', `/employees/${hodan}/entries`, { kind: 'loss', amount: 2000, currency: 'USD' })).status, 400, 'say what happened');
+    const lost20 = (await mgr.post(`/employees/${hodan}/entries`, { kind: 'loss', amount: 2000, currency: 'USD', note: 'Short at closing' })).id;
+    const adv = await mgr.post(`/employees/${hodan}/entries`, { kind: 'advance', amount: 3000, currency: 'USD', method: 'cash', note: 'School fees' });
+    const exp = (await owner.get('/expenses?business=restaurant')).find((x) => x.category === 'Salary advance' && x.amount === 3000);
+    assert.ok(exp && exp.employee_id === hodan, 'the advance is an expense, linked to the employee');
+    assert.equal((await owner.call('POST', `/expenses/${exp.id}/void`, { reason: 'x' })).status, 400, 'cancelled from the employee account only');
+    const big = await mgr.post(`/employees/${hodan}/entries`, { kind: 'loss', amount: 300000, currency: 'SLSH', note: 'Cannot say where it went' });
+    assert.equal(big.amount, Math.round(300000 / rate * 100), '300,000 SLSH kept in her salary currency at the day\'s rate');
+    let m = await acct(hodan);
+    assert.deepEqual([m.advances, m.losses, m.deductions, m.net], [3000, 2000 + big.amount, 5000 + big.amount, 15000 - 5000 - big.amount]);
+
+    // She remembers: the 300,000 went to a customer on credit → reversed, and it becomes that customer's debt.
+    const ahmed = (await owner.post('/customers', { business: 'restaurant', name: 'Ahmed Credit' })).id;
+    assert.equal((await mgr.call('POST', `/employee-entries/${big.id}/reverse`, {})).status, 400, 'a reason is needed');
+    const rv = await mgr.post(`/employee-entries/${big.id}/reverse`, { reason: 'Given to Ahmed on credit', customer: ahmed });
+    assert.ok(rv.debt && !rv.credit);
+    assert.equal((await owner.get('/customers?business=restaurant')).find((c) => c.id === ahmed).balance_slsh, 300000, 'now Ahmed owes it');
+    assert.equal((await mgr.call('POST', `/employee-entries/${big.id}/reverse`, { reason: 'again' })).status, 409);
+    m = await acct(hodan);
+    assert.deepEqual([m.deductions, m.net], [5000, 10000], 'Net = $150 − $20 lost − $30 advance');
+    const h = await owner.get(`/employees/${hodan}`);
+    assert.equal(h.entries.find((x) => x.id === big.id).status, 'reversed', 'kept in the history, marked reversed');
+
+    // A Branch Admin does not handle their own account.
+    assert.equal((await mgr.call('POST', `/employees/${boss}/entries`, { kind: 'charge', amount: 100, currency: 'USD' })).status, 403);
+    assert.equal((await mgr.call('POST', `/employees/${boss}/pay`, { month, method: 'cash' })).status, 403);
+
+    // Salary PAID: $100 paid (a Salaries expense), the deductions final, a fresh month at zero.
+    const paid = await mgr.post(`/employees/${hodan}/pay`, { month, method: 'cash' });
+    assert.deepEqual([paid.salary, paid.deducted, paid.net, paid.carried], [15000, 5000, 10000, 0]);
+    assert.ok((await owner.get('/expenses?business=restaurant')).some((x) => x.category === 'Salaries' && x.amount === 10000 && x.employee_id === hodan));
+    assert.equal((await mgr.call('POST', `/employees/${hodan}/pay`, { month, method: 'cash' })).status, 409, 'once per month');
+    m = await acct(hodan);
+    assert.deepEqual([m.deductions, m.net], [0, 15000], 'the new month starts from zero');
+    const listed = (await owner.get('/employees?business=restaurant')).find((x) => x.id === hodan);
+    assert.equal(listed.last_paid_month, month);
+    assert.equal((await owner.get(`/employees/${hodan}`)).entries.filter((x) => x.paid_month === month).length, 2, 'the month\'s records (lost $20, advance) stay, under the month they were paid');
+    assert.equal((await mgr.call('POST', `/employee-entries/${adv.id}/reverse`, { reason: 'x' })).status, 400, 'an advance already deducted cannot be reversed');
+
+    // The $20 turns out to be accounted for after the salary was paid: given back in the next salary.
+    const back = await mgr.post(`/employee-entries/${lost20}/reverse`, { reason: 'Found in the drawer' });
+    assert.ok(back.credit);
+    m = await acct(hodan);
+    assert.deepEqual([m.credits, m.net], [-2000, 17000], 'next salary: $150 + $20 given back');
+
+    // Cancelled by mistake: the payment stays as cancelled, the month is open again, nothing is counted twice.
+    const pays = (await owner.get(`/employees/${hodan}`)).payments;
+    await mgr.post(`/salary-payments/${pays[0].id}/cancel`, { reason: 'Paid the wrong person' });
+    m = await acct(hodan);
+    assert.deepEqual([m.advances, m.losses, m.credits, m.net], [3000, 0, 0, 12000], 'advance still owed; the $20 not deducted and not given back');
+    assert.ok(!(await owner.get('/expenses?business=restaurant')).some((x) => x.category === 'Salaries' && x.status === 'completed' && x.employee_id === hodan), 'the salary expense is cancelled');
+    assert.equal((await owner.get(`/employees/${hodan}`)).payments[0].status, 'cancelled');
+    await mgr.post(`/employees/${hodan}/pay`, { month, method: 'cash' });
+
+    // Owed more than the salary: the rest moves to next month. Nothing to pay: no money moves.
+    await owner.post(`/employees/${cali}/entries`, { kind: 'unrecorded_debt', amount: 3500000, currency: 'SLSH', customerName: 'Unknown table 4' });
+    const c = await owner.post(`/employees/${cali}/pay`, { month });
+    assert.deepEqual([c.net, c.deducted, c.carried], [0, 3000000, 500000]);
+    m = await acct(cali);
+    assert.deepEqual([m.carried_in, m.net], [500000, 2500000], 'next month starts with the 500,000 carried');
+    const all = await owner.get(`/salary-payments?business=restaurant&from=${month}&to=${month}`);
+    assert.ok(all.some((p) => p.employee_name === 'Cali' && p.carried === 500000) && all.some((p) => p.employee_name === 'Hodan' && p.status === 'paid'));
+    // A restaurant shift that closed short: charged to the person in one step, once.
+    const teaId = (await owner.get('/products?business=restaurant')).find((x) => x.name === 'Tea').id;
+    await cash.post('/sales', { business: 'restaurant', items: [{ product: teaId, qty: 2 }], payments: [{ method: 'cash', amount: 100 }] });
+    const mine = await cash.get('/shifts/mine?business=restaurant');
+    const counted = Object.fromEntries(mine.lines.map((l) => [l.method_id, l.method_id === 'cash' ? l.expected - 40 : l.expected]));
+    await cash.post('/shifts/close', { business: 'restaurant', counted, explanation: 'Do not know', handedTo: rmgrId });
+    const sc = hodan;
+    const short = (await owner.get(`/employees/${sc}`)).shortages;
+    assert.ok(short.length && short[0].total_difference < 0, 'her short closing is offered');
+    await owner.post(`/employees/${sc}/entries`, { kind: 'loss', amount: -short[0].total_difference, currency: 'USD', shiftClosing: short[0].id });
+    assert.ok(!(await owner.get(`/employees/${sc}`)).shortages.some((x) => x.id === short[0].id), 'not offered again');
+    assert.equal((await owner.call('POST', `/employees/${sc}/entries`, { kind: 'loss', amount: 10, currency: 'USD', shiftClosing: short[0].id })).status, 409, 'charged once');
+    assert.equal((await owner.call('POST', `/employees/${cali}/entries`, { kind: 'loss', amount: 10, currency: 'USD', shiftClosing: short[0].id })).status, 400, 'only to the person who closed it');
+    // Store and fuel station: the same accounts.
+    const st = (await owner.post('/employees', { business: 'store', name: 'Store helper', salary: 12000 })).id;
+    await owner.post(`/employees/${st}/entries`, { kind: 'loss', amount: 1500, currency: 'USD', note: 'Till short' });
+    assert.equal((await owner.post(`/employees/${st}/pay`, { month, method: 'cash' })).net, 10500);
+    const sCash = client();
+    await sCash.post('/auth/login', { username: 'storecash', password: 'store-pass-1' });
+    assert.equal((await sCash.call('GET', `/employees/${st}`)).status, 403);
+    assert.equal((await mgr.call('GET', `/employees/${st}`)).status, 403, 'a restaurant admin does not see store employees');
+    // History is never deleted.
+    await stopServer();
+    assert.throws(() => sql('DELETE FROM employee_entries'));
+    assert.throws(() => sql('DELETE FROM salary_payments'));
+    server = startServer();
+    await waitUp();
+  });
+
   await step('more than 100 open orders, a big cart and a broad search still work (the database allows 100 values per query)', async () => {
     const p = (await owner.post('/products', { business: 'restaurant', name: 'Shaah 101', kind: 'menu', salePrice: 50 })).id;
     const before = (await owner.get('/restaurant/orders')).length;
@@ -1834,7 +1945,7 @@ try {
     assert.equal((await owner.get(`/sales/${realSale.id}`)).number, 1, 'real sales start at #1');
     assert.equal((await owner.get(`/tracking/profit?business=store&from=${today}&to=${today}`)).totals.profit, 50, 'profit: only the real sale');
     await stopServer();
-    for (const t of ['sale_return_items', 'sale_returns', 'open_orders', 'purchases', 'expenses', 'money_movements', 'daily_closings', 'shift_closings', 'duty_sales', 'fuel_items', 'customers', 'suppliers'])
+    for (const t of ['employee_entries', 'salary_payments', 'sale_return_items', 'sale_returns', 'open_orders', 'purchases', 'expenses', 'money_movements', 'daily_closings', 'shift_closings', 'duty_sales', 'fuel_items', 'customers', 'suppliers'])
       assert.equal(count(t), 0, `${t} cleared from the app`);
     assert.equal(count('users'), usersBefore, 'users kept');
     assert.deepEqual(sql("SELECT action FROM audit_log WHERE action = 'clean_start'").length, 1, 'the activity log starts with the clean start');

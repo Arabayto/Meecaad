@@ -15,6 +15,7 @@ import * as shifts from '../../server/shifts';
 import * as fuelShifts from '../../server/fuelShifts';
 import * as fuelItems from '../../server/fuelItems';
 import * as reminders from '../../server/reminders';
+import * as emp from '../../server/employees';
 import { ensureSchema } from '../../server/migrate';
 import { metered } from '../../server/metered';
 import { BUSINESSES, HttpError, all, can, today, type Ctx, type Env, type Perm } from '../../server/lib';
@@ -31,6 +32,17 @@ const routes: [string, string, Handler, Perm | ''][] = [
   ['PATCH', '/users/:id', auth.updateUser, 'team'],
   ['POST', '/users/:id/signout', auth.signOutUser, 'team'],
   ['GET', '/signins', auth.signInLog, 'team'],
+
+  // Employee accounts: advances, lost money, forgotten debts, monthly salary (Branch Admin, Super Admin).
+  ['GET', '/employees', emp.listEmployees, 'team'],
+  ['POST', '/employees', emp.createEmployee, 'team'],
+  ['GET', '/employees/:id', emp.getEmployee, 'team'],
+  ['PATCH', '/employees/:id', emp.updateEmployee, 'team'],
+  ['POST', '/employees/:id/entries', emp.addEntry, 'team'],
+  ['POST', '/employees/:id/pay', emp.paySalary, 'team'],
+  ['POST', '/employee-entries/:id/reverse', emp.reverseEntry, 'team'],
+  ['GET', '/salary-payments', emp.listSalaryPayments, 'team'],
+  ['POST', '/salary-payments/:id/cancel', emp.cancelSalary, 'team'],
 
   ['GET', '/payment-methods', cat.listMethods, ''],
   ['POST', '/payment-methods', cat.createMethod, 'users'],

@@ -136,7 +136,8 @@ export function ExpensesPage() {
                   <td className="num">{show(e)}</td>
                   <td className="small">{e.method_name ?? `Owed to ${e.supplier_name}`}<div className="muted show-tab">{e.created_by_name}</div></td>
                   <td className="small hide-tab">{e.created_by_name}</td>
-                  <td>{can('void') && e.status === 'completed' && <button type="button" className="btn btn-ghost btn-xs btn-danger-text" onClick={() => setVoiding(e)}>Cancel</button>}</td>
+                  <td>{e.employee_id ? <span className="small muted">In Employees</span>
+                    : can('void') && e.status === 'completed' && <button type="button" className="btn btn-ghost btn-xs btn-danger-text" onClick={() => setVoiding(e)}>Cancel</button>}</td>
                 </tr>
               ))}
               {!list.loading && !shown.length && <tr><td colSpan={6} className="muted">{search ? 'Nothing matches.' : 'Nothing in this period.'}</td></tr>}

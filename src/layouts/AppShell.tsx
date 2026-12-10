@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { InstallAppButton } from '../components/AddToHome';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  BarChart3, BookOpen, ClipboardCheck, Coffee, FileClock, Fuel, Gauge, Home, LogOut, Menu, PackageSearch, Receipt,
+  BarChart3, BookOpen, HandCoins, ClipboardCheck, Coffee, FileClock, Fuel, Gauge, Home, LogOut, Menu, PackageSearch, Receipt,
   Settings, ShoppingBag, ShoppingCart, Store, TrendingUp, Truck, UserCheck, Users, Wallet, X, Calculator, Landmark,
 } from 'lucide-react';
 import { useAuth, PORTALS, ROLE_LABELS, type Perm, type PortalId } from '../contexts/AuthContext';
@@ -25,6 +25,7 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     // Finance: today's money (Xisaab Xidh), profit, shift closings and all transactions, one tab each.
     { label: 'Finance', path: '/finance', icon: Landmark, perms: ['reports'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['reports'] },
+    { label: 'Employees', path: '/employees', icon: HandCoins, perms: ['team'] },   // salaries, advances, money lost (Admins)
     { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['team'] },   // Super Admin; Branch Admin: its sales team
     { label: 'Settings', path: '/settings', icon: Settings, perms: ['catalog'] },   // exchange rate, takeaway charges
   ],
@@ -39,6 +40,7 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     { label: 'Xisaab Xidh', path: '/xisaab', icon: Calculator, perms: ['reports', 'close'] },
     { label: 'Profit Tracking', path: '/profit', icon: TrendingUp, perms: ['reports'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['reports'] },
+    { label: 'Employees', path: '/employees', icon: HandCoins, perms: ['team'] },   // salaries, advances, money lost (Admins)
     { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['team'] },   // Super Admin; Branch Admin: its sales team
     { label: 'Settings', path: '/settings', icon: Settings, perms: ['catalog'] },   // exchange rate
   ],
@@ -53,6 +55,7 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     { label: 'Suppliers', path: '/suppliers', icon: Truck, perms: ['purchase', 'stock'] },
     { label: 'Finance', path: '/finance', icon: Landmark, perms: ['reports'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['reports'] },
+    { label: 'Employees', path: '/employees', icon: HandCoins, perms: ['team'] },   // salaries, advances, money lost (Admins)
     { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['team'] },   // Super Admin; Branch Admin: its sales team
     { label: 'Settings', path: '/settings', icon: Settings, perms: ['catalog'] },
   ],
@@ -61,6 +64,7 @@ export const PORTAL_NAV: Record<PortalId, NavItem[]> = {
     { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['users'] },
     { label: 'Customers', path: '/customers', icon: UserCheck, perms: ['users'] },
     { label: 'Suppliers', path: '/suppliers', icon: Users, perms: ['users'] },
+    { label: 'Employees', path: '/employees', icon: HandCoins, perms: ['users'] },
     { label: 'Users & Roles', path: '/users', icon: BookOpen, perms: ['users'] },
     { label: 'Settings', path: '/settings', icon: Settings, perms: ['users'] },
     { label: 'Audit Log', path: '/audit', icon: FileClock, perms: ['users'] },

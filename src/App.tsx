@@ -10,6 +10,7 @@ import { XisaabPage } from './pages/XisaabPage';
 import { FinancePage } from './pages/FinancePage';
 import { StoreSalesPage } from './pages/StoreSalesPage';
 import { RestaurantDashboard, RestaurantReports } from './pages/RestaurantReports';
+import { EmployeesPage } from './pages/EmployeesPage';
 import { ClosingsPage, RestaurantShiftsPage, ShiftPage } from './pages/ShiftPage';
 import { OwnerOverview, OwnerReports } from './pages/OwnerPages';
 import { StoreReports } from './pages/StoreReports';
@@ -102,6 +103,7 @@ function PortalPage() {
     customers: [['users'], <PartiesPage kind="customers" />],
     suppliers: [['users'], <PartiesPage kind="suppliers" />],
     users: [['users'], <UsersPage />],
+    employees: [['users'], <EmployeesPage />],
     settings: [['users'], <SettingsPage />],
     audit: [['users'], <AuditPage />],
   } : p === 'restaurant' ? {
@@ -120,6 +122,7 @@ function PortalPage() {
     finance: [['reports'], <FinancePage />],
     shift: [['sell'], <ShiftPage />],
     users: [['team'], <UsersPage />],
+    employees: [['team'], <EmployeesPage />],
     closings: [['reports'], <ClosingsPage />],
     shifts: [['reports'], <RestaurantShiftsPage />],
     settings: [['catalog'], <BusinessSettings />],
@@ -130,6 +133,7 @@ function PortalPage() {
     inventory: [['stock'], <FuelInventory />],
     suppliers: [['purchase', 'stock'], <PartiesPage kind="suppliers" />],
     users: [['team'], <UsersPage />],
+    employees: [['team'], <EmployeesPage />],
     expenses: [['expense'], <ExpensesPage />],
     customers: [['fuel', 'reports'], <PartiesPage kind="customers" />],
     reports: [['reports'], <FuelReports />],
@@ -150,6 +154,7 @@ function PortalPage() {
     reports: [['reports'], <StoreReports />],
     settings: [['catalog'], <BusinessSettings />],
     users: [['team'], <UsersPage />],
+    employees: [['team'], <EmployeesPage />],
     profit: [['reports'], <ProfitTrackingPage />],
     xisaab: [['reports', 'close'], <XisaabPage />],
   } as Record<string, [Perm[], JSX.Element]>;

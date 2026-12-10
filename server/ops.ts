@@ -473,6 +473,8 @@ export async function voidExpense(ctx: Ctx) {
   if (!e) throw new HttpError(404, 'Expense not found');
   const business = requireBiz(ctx, e.business_id, 'void');
   if (e.status !== 'completed') throw new HttpError(409, 'This expense is already cancelled');
+  // An advance or a salary paid belongs to the employee's account: cancelled there, so both stay in step.
+  if (e.employee_id) throw bad('This is an employee advance or salary: cancel it in Employees (the employee\'s account)');
   const reason = str(ctx.body.reason, 'Reason', { required: true, max: 300 });
   const date = today();
   await assertDayOpen(ctx.db, business, date);

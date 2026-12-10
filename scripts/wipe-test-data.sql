@@ -4,7 +4,7 @@
 -- customers, suppliers, the books (journal, balances, daily totals), daily and shift closings,
 -- month locks, fuel shifts/sales/inventory/tanks, profit summaries, the audit log and
 -- sign-in throttling.
--- Keeps: users and their roles, businesses, payment methods, settings (shift times …),
+-- Keeps: users and their roles, employees (their advances, losses and salaries paid are cleared), businesses, payment methods, settings (shift times …),
 -- expense categories, restaurant tables, exchange rates, the migrations record.
 --
 -- It cannot be undone except from a D1 backup (Time Travel). Run it once:
@@ -22,6 +22,8 @@ DROP TRIGGER IF EXISTS journal_lines_no_update;
 DROP TRIGGER IF EXISTS journal_lines_no_delete;
 DROP TRIGGER IF EXISTS audit_no_update;
 DROP TRIGGER IF EXISTS audit_no_delete;
+DROP TRIGGER IF EXISTS employee_entries_no_delete;
+DROP TRIGGER IF EXISTS salary_payments_no_delete;
 
 -- The books and their summaries
 DELETE FROM journal_lines;
@@ -42,6 +44,10 @@ DELETE FROM open_orders;
 DELETE FROM sales;
 
 -- Purchases, expenses, debt payments, closings, locks
+-- Employee accounts (the employees themselves stay, like users)
+DELETE FROM employee_entries;
+DELETE FROM salary_payments;
+
 DELETE FROM purchase_items;
 DELETE FROM purchases;
 DELETE FROM expenses;
@@ -95,6 +101,8 @@ CREATE TRIGGER journal_lines_no_update BEFORE UPDATE ON journal_lines BEGIN SELE
 CREATE TRIGGER journal_lines_no_delete BEFORE DELETE ON journal_lines BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END;
 CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+CREATE TRIGGER employee_entries_no_delete BEFORE DELETE ON employee_entries BEGIN SELECT RAISE(ABORT, 'employee accounts keep their history'); END;
+CREATE TRIGGER salary_payments_no_delete BEFORE DELETE ON salary_payments BEGIN SELECT RAISE(ABORT, 'employee accounts keep their history'); END;
 
 -- The first line of the new audit log says when the system was cleared and by whom (the owner).
 INSERT INTO audit_log (user_id, business_id, action, entity, entity_id, details, created_at)

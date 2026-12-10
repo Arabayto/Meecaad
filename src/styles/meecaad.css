@@ -565,3 +565,38 @@
 .dept-admin__who > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .dept-admin__who > .btn { flex: none; width: auto; }
 @media (max-width: 1024px) { .dept-admins { grid-template-columns: 1fr; } }
+
+/* Employees & salaries */
+@media (min-width: 1100px) { .stat-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.emp-pos { color: var(--success, #15803d); }
+.emp-neg { color: var(--danger, #b91c1c); }
+.emp-list { display: grid; gap: 10px; }
+.emp-card { display: grid; grid-template-columns: minmax(160px, 1fr) 2.4fr; gap: 8px 16px; align-items: center; text-align: left; width: 100%;
+  padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--bg-card); cursor: pointer; font: inherit; color: inherit; }
+.emp-card:hover { border-color: var(--primary); box-shadow: var(--shadow-md); }
+.emp-card__who { display: grid; gap: 2px; min-width: 0; }
+.emp-card__nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; font-variant-numeric: tabular-nums; }
+.emp-card__nums span { display: grid; gap: 2px; white-space: nowrap; }
+.emp-card__nums small { color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+.emp-card__tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.emp-card__tags span { background: var(--surface-2, #f3f5f3); border-radius: 999px; padding: 3px 10px; }
+.emp-calc__rows { display: grid; gap: 6px; max-width: 560px; font-variant-numeric: tabular-nums; }
+.emp-calc__rows > div:not(.mc-error) { display: flex; justify-content: space-between; gap: 12px; }
+.emp-calc__total { border-top: 1px solid var(--border); padding-top: 8px; font-size: 16px; font-weight: 800; }
+.emp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.emp-short { display: grid; gap: 8px; }
+.emp-short > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px; background: var(--surface-2, #f6f8f6); border-radius: 10px; }
+.emp-history { display: grid; gap: 8px; }
+.emp-pay { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.emp-pay > summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; cursor: pointer; list-style: none; }
+.emp-pay[open] > summary { margin-bottom: 8px; }
+.emp-pay > * + * { margin-top: 8px; }
+.emp-amount { display: flex; gap: 8px; align-items: center; }
+.emp-amount > input, .emp-amount > .money-input { flex: 1; min-width: 0; }
+.emp-cur { margin: 0; flex: none; flex-wrap: nowrap; }
+@media (max-width: 760px) {
+  .emp-card { grid-template-columns: 1fr; }
+  .emp-card__nums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.emp-calc__rows strong { white-space: nowrap; }
+.emp-back { width: auto !important; }
