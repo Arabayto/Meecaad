@@ -157,6 +157,7 @@ const routes: [string, string, Handler, Perm | ''][] = [
   ['POST', '/shifts/close', shifts.closeShift, ''],
   ['GET', '/shifts/open', shifts.openShifts, ''],
   ['GET', '/shifts/summary', shifts.shiftSummary, ''],
+  ['GET', '/shifts/products', shifts.shiftProducts, ''],
   ['GET', '/shifts', shifts.listShifts, ''],
   ['GET', '/shifts/:id', shifts.getShift, ''],
   ['POST', '/shifts/:id/reopen', shifts.reopenShift, ''],

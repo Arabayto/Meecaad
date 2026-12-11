@@ -1836,6 +1836,85 @@ try {
     await waitUp();
   });
 
+  await step('shift reports: products sold per shift only, kept after closing, Products report, fuel shifts, printing data', async () => {
+    const ownerId = (await owner.get('/bootstrap')).user.id;
+    const shaah = (await owner.post('/products', { business: 'restaurant', name: 'Shaah', kind: 'menu', salePrice: 50 })).id;
+    const beer = (await owner.post('/products', { business: 'restaurant', name: 'Beer adhi', kind: 'menu', salePrice: 100 })).id;
+    await owner.post('/users', { fullName: 'Prod Cashier', username: 'prodcash', password: 'prod-pass-11', access: { restaurant: 'cashier' } });
+    await owner.post('/users', { fullName: 'Other Cashier', username: 'prodcash2', password: 'prod-pass-22', access: { restaurant: 'cashier' } });
+    const a = client(), b = client();
+    await a.post('/auth/login', { username: 'prodcash', password: 'prod-pass-11' });
+    await b.post('/auth/login', { username: 'prodcash2', password: 'prod-pass-22' });
+    const aId = (await a.get('/bootstrap')).user.id;
+    const closeAll = async (c) => {
+      const m = await c.get('/shifts/mine?business=restaurant');
+      return c.post('/shifts/close', { business: 'restaurant', counted: Object.fromEntries(m.lines.map((l) => [l.method_id, l.expected])), handedTo: ownerId });
+    };
+    const view = (items) => items.map((i) => [i.name, i.qty, i.total]);
+
+    // Shift 1: Shaah ×3 (one sale of 2, one of 1) and Beer ×2. Another cashier sells at the same time: not in this shift.
+    const s1 = await a.post('/sales', { business: 'restaurant', items: [{ product: shaah, qty: 2 }, { product: beer, qty: 2 }], payments: [{ method: 'cash', amount: 300 }] });
+    await a.post('/sales', { business: 'restaurant', items: [{ product: shaah, qty: 1 }], payments: [{ method: 'zaad', amount: 50 }] });
+    await b.post('/sales', { business: 'restaurant', items: [{ product: shaah, qty: 7 }], payments: [{ method: 'cash', amount: 350 }] });
+    const live = await a.get('/shifts/mine?business=restaurant');
+    assert.deepEqual(view(live.items), [['Shaah', 3, 150], ['Beer adhi', 2, 200]], 'the open shift lists only its own sales');
+    assert.equal(live.items.find((i) => i.name === 'Shaah').sales, 2, 'in two sales');
+    const c1 = await closeAll(a);
+    const r1 = await a.get(`/shifts/${c1.id}`);
+    assert.deepEqual(view(r1.items), [['Shaah', 3, 150], ['Beer adhi', 2, 200]], 'the closing keeps the products');
+    assert.equal(r1.items.reduce((t, i) => t + i.total, 0), r1.sales_total, 'products add up to the shift sales');
+    assert.deepEqual((await a.get('/shifts/mine?business=restaurant')).items, [], 'the next shift starts with nothing sold');
+
+    // Shift 2: Beer ×4, Shaah ×1. A return on shift 1's sale afterwards does not change shift 1's report.
+    await a.post('/sales', { business: 'restaurant', items: [{ product: beer, qty: 4 }, { product: shaah, qty: 1 }], payments: [{ method: 'cash', amount: 450 }] });
+    await owner.post(`/sales/${s1.id}/return`, { items: [{ saleItem: (await owner.get(`/sales/${s1.id}`)).items.find((i) => i.product_id === shaah).id, qty: 1 }], refundMethod: 'cash', reason: 'Spilled' });
+    const c2 = await closeAll(a);
+    assert.deepEqual(view((await a.get(`/shifts/${c2.id}`)).items), [['Beer adhi', 4, 400], ['Shaah', 1, 50]], 'shift 2 only');
+    assert.deepEqual(view((await owner.get(`/shifts/${c1.id}`)).items), [['Shaah', 3, 150], ['Beer adhi', 2, 200]], 'shift 1 kept as it was closed');
+
+    // Products report over closed shifts (Admin only): one cashier, all shift names; a reopened closing drops out.
+    const rep = async () => (await owner.get(`/shifts/products?business=restaurant&from=${today}&to=${today}&user=${aId}`));
+    let p = await rep();
+    assert.deepEqual([p.shifts, p.items.map((i) => [i.name, i.qty, i.total, i.shifts])], [2, [['Beer adhi', 6, 600, 2], ['Shaah', 4, 200, 2]]]);
+    assert.deepEqual((await owner.get(`/shifts/products?business=restaurant&from=${today}&to=${today}&user=${aId}&shift=-`)).items.length, 2, 'shifts without a name');
+    assert.equal((await owner.get(`/shifts/products?business=restaurant&from=${today}&to=${today}&user=${aId}&shift=Nope`)).items.length, 0);
+    assert.ok(p.people.some((x) => x.id === aId));
+    assert.equal((await a.call('GET', '/shifts/products?business=restaurant')).status, 403, 'Sales do not see the report');
+    assert.equal((await b.call('GET', `/shifts/${c1.id}`)).status, 403, 'nor another cashier\'s shift');
+    await owner.post(`/shifts/${c2.id}/reopen`, { reason: 'Recount' });
+    p = await rep();
+    assert.deepEqual(p.items.map((i) => [i.name, i.qty]), [['Shaah', 3], ['Beer adhi', 2]], 'the reopened shift is left out');
+    assert.equal((await owner.get(`/shifts/${c2.id}`)).items.length, 2, 'its report is still kept');
+    assert.deepEqual(view((await a.get('/shifts/mine?business=restaurant')).items), [['Beer adhi', 4, 400], ['Shaah', 1, 50]], 'back in the open shift');
+    await closeAll(a);
+    p = await rep();
+    assert.deepEqual(p.items.map((i) => [i.name, i.qty]), [['Beer adhi', 6], ['Shaah', 4]]);
+    await closeAll(b);
+
+    // Fuel: each shift's products from its own sales; a cancelled sale is left out; Sales see quantities, not money.
+    await owner.post('/users', { fullName: 'Prod Pump', username: 'prodpump', password: 'pump-prod-33', access: { fuel: 'cashier' } });
+    const f = client();
+    await f.post('/auth/login', { username: 'prodpump', password: 'pump-prod-33' });
+    const petrol = (await owner.post('/fuel/items', { name: 'Petrol P', category: 'Fuel', unit: 'L', currency: 'USD', price: 110, openingQty: 500 })).id;
+    const gas = (await owner.get('/fuel/items')).find((i) => i.name === 'Gas SL');
+    const sh = await f.post('/fuel/open', {});
+    await f.post('/fuel/sales', { item: petrol, qty: 10, method: 'cash' });
+    await f.post('/fuel/sales', { item: petrol, qty: 5, method: 'cash' });
+    const wrong = await f.post('/fuel/sales', { item: petrol, qty: 3, method: 'cash' });
+    await f.post('/fuel/sales', { item: gas.id, qty: 2, method: 'cash' });
+    await owner.post(`/fuel/sales/${wrong.id}/void`, { reason: 'Typed twice' });
+    const cur = await f.get('/fuel/current');
+    assert.deepEqual(cur.items.map((i) => [i.name, i.qty, i.unit, i.total, i.total_slsh]), [['Petrol P', 15, 'L', null, null], ['Gas SL', 2, 'L', null, null]], 'Sales: quantities only');
+    await f.post('/fuel/close', {});
+    const fs = await owner.get(`/fuel/sessions/${sh.id}`);
+    const fi = Object.fromEntries(fs.items.map((i) => [i.name, i]));
+    assert.deepEqual([fi['Petrol P'].qty, fi['Petrol P'].total, fi['Petrol P'].sales, fi['Petrol P'].total_slsh], [15, 1650, 2, null]);
+    assert.deepEqual([fi['Gas SL'].qty, fi['Gas SL'].total_slsh], [2, gas.price * 2], 'Shilling items keep their Shillings');
+    assert.equal(fs.items.reduce((t, i) => t + i.total, 0), fs.sold, 'products add up to what the shift collected');
+    const mineF = await f.get(`/fuel/sessions/${sh.id}`);
+    assert.ok(mineF.items.length === 2 && mineF.items.every((i) => i.total === null && i.total_slsh === null), 'the salesman\'s own report has no money');
+  });
+
   await step('more than 100 open orders, a big cart and a broad search still work (the database allows 100 values per query)', async () => {
     const p = (await owner.post('/products', { business: 'restaurant', name: 'Shaah 101', kind: 'menu', salePrice: 50 })).id;
     const before = (await owner.get('/restaurant/orders')).length;
@@ -1899,7 +1978,7 @@ try {
     const before = Object.fromEntries(kept.map((t) => [t, count(t)]));
     const wiped = ['journal_lines', 'journal_entries', 'account_balances', 'daily_totals', 'item_daily', 'sales_daily', 'sale_return_items', 'sale_returns', 'sale_payments',
       'order_sales', 'sale_items', 'open_order_items', 'open_orders', 'sales', 'purchase_items', 'purchases', 'expenses', 'money_movements', 'customer_debts', 'slsh_entries', 'daily_closing_lines',
-      'daily_closings', 'shift_closing_lines', 'shift_closings', 'period_locks', 'duty_sales', 'duty_shifts', 'fuel_sales', 'fuel_sessions', 'fuel_shift_payments',
+      'daily_closings', 'shift_closing_items', 'shift_closing_lines', 'shift_closings', 'period_locks', 'duty_sales', 'duty_shifts', 'fuel_sales', 'fuel_sessions', 'fuel_shift_payments',
       'fuel_shift_readings', 'fuel_shifts', 'tank_dips', 'fuel_stock_log', 'fuel_items', 'fuel_pumps', 'fuel_tanks', 'stock_movements', 'price_changes',
       'product_images', 'products', 'customer_businesses', 'customers', 'supplier_businesses', 'suppliers', 'idempotency_keys', 'login_attempts'];
     assert.ok(count('sales') > 0 && count('journal_entries') > 0 && count('duty_sales') > 0, 'there is test data to clear');

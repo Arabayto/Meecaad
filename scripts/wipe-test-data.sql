@@ -57,6 +57,7 @@ DELETE FROM slsh_entries;
 DELETE FROM debt_reminders;
 DELETE FROM daily_closing_lines;
 DELETE FROM daily_closings;
+DELETE FROM shift_closing_items;
 DELETE FROM shift_closing_lines;
 DELETE FROM shift_closings;
 DELETE FROM period_locks;

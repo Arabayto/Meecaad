@@ -3,12 +3,13 @@
 //   Closings       — owner/manager: every shift, open shifts, days, cashiers, month/year locks.
 import { useState } from 'react';
 import { CalendarCheck, ClipboardCheck, Lock, Printer, Unlock, Wallet } from 'lucide-react';
-import { get, money, post, toCents } from '../api';
+import { get, money, num, post, slsh, toCents } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { ShiftTimes } from '../components/ShiftTimes';
+import { ProductsSold, ShiftReportSheet, printShiftReport, type ShiftReportData } from '../components/ShiftReport';
 import { DateRange, ErrorBox, Field, Money, MoneyInput, PageHeader, ReasonModal, Stat, fmtTime, useFilters, useLoad, useSubmit } from '../components/ui';
 
 const R = 'restaurant';
@@ -74,6 +75,11 @@ export function ShiftPage() {
             <Stat label="Expenses you paid" value={money(d.expenses)} />
             <Stat label="You should have" value={money(expected)} sub="all payment methods together" />
           </section>
+
+          <details className="panel shift-products-panel" open={(d.items?.length ?? 0) <= 12}>
+            <summary className="panel__header"><div><p>This shift only</p><h2>Products sold ({d.items?.length ?? 0})</h2></div></summary>
+            <ProductsSold items={d.items} empty="No sales in this shift yet." />
+          </details>
 
           <div className="panel form-stack">
             <div className="table-wrap">
@@ -146,46 +152,90 @@ export function ShiftPage() {
   );
 }
 
-/** The printable shift slip: what was expected, what was handed over, to whom. */
+/** The shift report: what was sold product by product, what was expected, what was handed over, to whom. Printable. */
 function ShiftSlip({ slip, onClose }: { slip: any; onClose: () => void }) {
+  const report = slip ? slipReport(slip) : null;
   return (
-    <Modal open={Boolean(slip)} onClose={onClose} title={slip ? `Shift closing — ${slip.user_name}` : ''} width="lg"
-      footer={<button type="button" className="btn btn-primary" onClick={() => window.print()}><Printer size={16} /> Print slip</button>}>
+    <Modal open={Boolean(slip)} onClose={onClose} title={slip ? `Shift report — ${slip.user_name}` : ''} width="lg"
+      footer={<button type="button" className="btn btn-primary" onClick={printShiftReport}><Printer size={16} /> Print shift report</button>}>
       {slip && (
-        <div className="print-area form-stack">
-          <img className="print-only print-logo" src="/logo-full.svg" alt="Meecaad" />
+        <div className="form-stack">
           <h3 style={{ margin: 0 }}>{slip.business_name} — shift closing</h3>
           <p className="small" style={{ margin: 0 }}>
             <strong>{slip.user_name}</strong>{slip.shift_name ? ` · ${slip.shift_name} shift` : ""} · from {slip.first_date ?? fmtDay(slip.from_ts)} to {fmtTime(slip.closed_at)}<br />
             Paid orders: {slip.sales_count} ({money(slip.sales_total)}){slip.credit_total ? ` · on credit ${money(slip.credit_total)}` : ''} · Expenses paid: {money(slip.expenses_total)}
             {slip.start_float ? <> · Change money at start: {money(slip.start_float)}</> : null}
           </p>
-          <table>
-            <thead><tr><th>Method</th>{COLS.map(([k, l]) => <th key={k} className="num">{l}</th>)}<th className="num">Expected</th><th className="num">Handed over</th><th className="num">Difference</th></tr></thead>
-            <tbody>
-              {slip.lines.map((l: any) => (
-                <tr key={l.id}><td>{l.method_name}</td>{COLS.map(([k]) => <td key={k} className="num">{money(l[k])}</td>)}
-                  <td className="num">{money(l.expected)}</td><td className="num">{money(l.counted)}</td><td className="num"><Money c={l.difference} signed /></td></tr>
-              ))}
-              <tr><td><strong>Total</strong></td>{COLS.map(([k]) => <td key={k} />)}<td className="num"><strong>{money(slip.total_expected)}</strong></td>
-                <td className="num"><strong>{money(slip.total_counted)}</strong></td><td className="num"><Money c={slip.total_difference} signed strong /></td></tr>
-            </tbody>
-          </table>
+          <h4 className="slip-sub">Products sold in this shift</h4>
+          <ProductsSold items={slip.items} />
+          <h4 className="slip-sub">Money</h4>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Method</th>{COLS.map(([k, l]) => <th key={k} className="num">{l}</th>)}<th className="num">Expected</th><th className="num">Handed over</th><th className="num">Difference</th></tr></thead>
+              <tbody>
+                {slip.lines.map((l: any) => (
+                  <tr key={l.id}><td>{l.method_name}</td>{COLS.map(([k]) => <td key={k} className="num">{money(l[k])}</td>)}
+                    <td className="num">{money(l.expected)}</td><td className="num">{money(l.counted)}</td><td className="num"><Money c={l.difference} signed /></td></tr>
+                ))}
+                <tr><td><strong>Total</strong></td>{COLS.map(([k]) => <td key={k} />)}<td className="num"><strong>{money(slip.total_expected)}</strong></td>
+                  <td className="num"><strong>{money(slip.total_counted)}</strong></td><td className="num"><Money c={slip.total_difference} signed strong /></td></tr>
+              </tbody>
+            </table>
+          </div>
           {slip.explanation && <p style={{ margin: 0 }}><strong>Explanation:</strong> {slip.explanation}</p>}
           {slip.unpaid_orders > 0 && <p className="small" style={{ margin: 0 }}>Handed over to the next shift: {slip.unpaid_orders} unpaid {slip.unpaid_orders === 1 ? 'order' : 'orders'} ({money(slip.unpaid_total)}).</p>}
           <p style={{ margin: 0 }}>Money handed to: <strong>{slip.handed_to_name}</strong></p>
           {slip.status === 'reopened' && <div className="mc-error">Reopened by {slip.reopened_by_name} ({fmtTime(slip.reopened_at)}): {slip.reopen_reason}</div>}
-          <div className="print-only" style={{ display: 'flex', gap: 48, marginTop: 32 }}>
-            <span>Cashier: ____________________</span><span>Received by: ____________________</span>
-          </div>
         </div>
       )}
+      <ShiftReportSheet r={report} />
     </Modal>
   );
 }
 
+/** The restaurant closing as a printed shift report. */
+function slipReport(c: any): ShiftReportData {
+  const signed = (v: number) => `${v > 0 ? '+' : ''}${money(v)}`;
+  return {
+    business: c.business_name,
+    title: `Shift report${c.shift_name ? ` — ${c.shift_name} shift` : ''}`,
+    meta: [
+      ['Cashier', c.user_name],
+      ['Shift', c.shift_name ? `${c.shift_name} shift` : '—'],
+      ['Status', c.status === 'closed' ? 'Closed' : 'Reopened'],
+      ['Started', c.first_date ?? fmtDay(c.from_ts)],
+      ...(c.from_ts ? [['After previous closing', fmtTime(c.from_ts)] as [string, string]] : []),
+      ['Closed', fmtTime(c.closed_at)],
+      ['Money handed to', c.handed_to_name],
+    ],
+    items: c.items ?? [],
+    showMoney: true,
+    summary: [
+      ['Paid orders', String(c.sales_count)],
+      ['Sales', money(c.sales_total)],
+      ...(c.credit_total ? [['On credit', money(c.credit_total)] as [string, string]] : []),
+      ['Expenses paid', money(c.expenses_total)],
+      ...(c.start_float ? [['Change money at start', money(c.start_float)] as [string, string]] : []),
+      ['Expected', money(c.total_expected)],
+      ['Handed over', money(c.total_counted)],
+      ['Difference', signed(c.total_difference)],
+    ],
+    methods: {
+      head: ['Method', ...COLS.map(([, l]) => l), 'Expected', 'Handed over', 'Difference'],
+      rows: c.lines.map((l: any) => [l.method_name, ...COLS.map(([k]) => money(l[k])), money(l.expected), money(l.counted), signed(l.difference)]),
+      foot: ['Total', ...COLS.map(() => ''), money(c.total_expected), money(c.total_counted), signed(c.total_difference)],
+    },
+    notes: [
+      ...(c.explanation ? [`Explanation: ${c.explanation}`] : []),
+      ...(c.unpaid_orders > 0 ? [`Handed over to the next shift: ${c.unpaid_orders} unpaid ${c.unpaid_orders === 1 ? 'order' : 'orders'} (${money(c.unpaid_total)}).`] : []),
+      ...(c.status === 'reopened' ? [`Reopened by ${c.reopened_by_name} (${fmtTime(c.reopened_at)}): ${c.reopen_reason}`] : []),
+    ],
+    signatures: [`Cashier — ${c.user_name}`, `Received by — ${c.handed_to_name}`],
+  };
+}
+
 // ── Closings (owner / manager) ─────────────────────────────────
-const TABS = [['shifts', 'Shifts'], ['open', 'Not closed yet'], ['days', 'Days'], ['cashiers', 'Cashiers'], ['periods', 'Months & years']] as const;
+const TABS = [['shifts', 'Shifts'], ['products', 'Products sold'], ['open', 'Not closed yet'], ['days', 'Days'], ['cashiers', 'Cashiers'], ['periods', 'Months & years']] as const;
 
 /**
  * The restaurant's Shifts section (Branch Admin / Super Admin): the shift hours the Admin set (changed here or in
@@ -217,11 +267,58 @@ export function ClosingsPage({ embedded = false }: { embedded?: boolean }) {
       <div className="scope-tabs">
         {TABS.map(([k, l]) => <button key={k} type="button" className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{l}</button>)}
       </div>
-      {['shifts', 'days', 'cashiers'].includes(tab) && <DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} />}
+      {['shifts', 'products', 'days', 'cashiers'].includes(tab) && <DateRange from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} />}
       {tab === 'shifts' && <ShiftsTab from={from} to={to} />}
+      {tab === 'products' && <ProductsTab from={from} to={to} />}
       {tab === 'open' && <OpenTab />}
       {(tab === 'days' || tab === 'cashiers') && <SummaryTab from={from} to={to} view={tab} />}
       {tab === 'periods' && <PeriodsTab />}
+    </div>
+  );
+}
+
+/** Products sold in closed shifts over the period: all, one cashier, or one shift (Morning, Evening …), as each closing saved them. */
+function ProductsTab({ from, to }: { from: string; to: string }) {
+  const [user, setUser] = useState('');
+  const [shift, setShift] = useState('');
+  const r = useLoad(() => get('/shifts/products', { business: R, from, to, user: user || undefined, shift: shift || undefined }), [from, to, user, shift]);
+  const d = r.data;
+  const names: string[] = d?.shiftNames ?? [];
+  // Per named shift, when the period has more than one: how much of each product each shift sold.
+  const cols = shift ? [] : names.filter((n) => d?.byShift?.some((b: any) => b.shift_name === n));
+  const per = (pid: string, n: string) => d?.byShift?.find((b: any) => b.product_id === pid && b.shift_name === n)?.qty ?? 0;
+  const withSlsh = d?.items?.some((i: any) => i.total_slsh != null);
+  return (
+    <div className="panel form-stack">
+      <ErrorBox error={r.error} />
+      <div className="filter-bar" style={{ marginBottom: 0 }}>
+        <select className="form-select filter-bar__select" value={user} onChange={(e) => setUser(e.target.value)} aria-label="Cashier">
+          <option value="">All cashiers</option>
+          {(d?.people ?? []).map((p: any) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
+        </select>
+        {names.length > 0 && (
+          <select className="form-select filter-bar__select" value={shift} onChange={(e) => setShift(e.target.value)} aria-label="Shift">
+            <option value="">All shifts</option>
+            {names.map((n) => <option key={n || '-'} value={n || '-'}>{n ? `${n} shift` : 'No shift name'}</option>)}
+          </select>
+        )}
+      </div>
+      {d && <p className="small muted" style={{ margin: 0 }}>{d.shifts} closed {d.shifts === 1 ? 'shift' : 'shifts'} · sales {money(d.salesTotal)}. Open a shift under Shifts to see or print its own products.</p>}
+      <div className="table-wrap">
+        <table className="shift-products">
+          <thead><tr><th>Product</th><th className="num">Quantity sold</th>{cols.length > 1 && cols.map((n) => <th key={n || '-'} className="num">{n || 'No name'}</th>)}<th className="num">Sales</th>{withSlsh && <th className="num">Shillings</th>}<th className="num">Shifts</th></tr></thead>
+          <tbody>
+            {(d?.items ?? []).map((i: any) => (
+              <tr key={i.product_id}>
+                <td>{i.name}</td><td className="num"><strong>{num(i.qty)}</strong></td>
+                {cols.length > 1 && cols.map((n) => <td key={n || '-'} className="num">{num(per(i.product_id, n))}</td>)}
+                <td className="num">{money(i.total)}</td>{withSlsh && <td className="num">{i.total_slsh != null ? slsh(i.total_slsh) : '—'}</td>}<td className="num">{i.shifts}</td>
+              </tr>
+            ))}
+            {d && !d.items.length && <tr><td colSpan={9} className="muted">Nothing sold in closed shifts in this period.</td></tr>}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

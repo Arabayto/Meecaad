@@ -71,6 +71,30 @@ async function openShift(db: D1Database, business: string, userId: string) {
 }
 
 /**
+ * What one person sold in a shift, product by product: only their own completed sales made after `from`
+ * (their previous closing) and up to `to` (this closing; open shift: up to now). Quantities and money are
+ * net of returns; money is after the sale's discount, like the Sales report.
+ */
+const ITEMS_SQL = `SELECT i.product_id, MAX(i.name) AS name, ROUND(SUM(i.qty - i.returned_qty), 3) AS qty,
+    CAST(ROUND(SUM(i.line_total * (1.0 - i.returned_qty / i.qty) * (CASE WHEN s.subtotal > 0 THEN s.total * 1.0 / s.subtotal ELSE 0 END))) AS INTEGER) AS total,
+    CASE WHEN SUM(i.line_slsh IS NOT NULL) > 0 THEN CAST(ROUND(SUM(COALESCE(i.line_slsh, 0) * (1.0 - i.returned_qty / i.qty))) AS INTEGER) END AS total_slsh,
+    COUNT(DISTINCT i.sale_id) AS sales
+  FROM sales s JOIN sale_items i ON i.sale_id = s.id
+  WHERE s.business_id = ? AND s.created_by = ? AND s.created_at > ? AND s.created_at <= ? AND s.status = 'completed'
+  GROUP BY i.product_id HAVING SUM(i.qty - i.returned_qty) > 0.0005`;
+const ITEM_ORDER = 'ORDER BY qty DESC, name';
+
+async function liveItems(db: D1Database, business: string, userId: string, from: string, to = '9999') {
+  return all<any>(db, `${ITEMS_SQL} ${ITEM_ORDER}`, business, userId, from, to);
+}
+
+/** A closing's products: as saved when it was closed (later returns or renames do not change it). */
+async function closingItems(db: D1Database, s: any) {
+  if (s.items_saved) return all<any>(db, `SELECT product_id, name, qty, total, total_slsh, sales FROM shift_closing_items WHERE closing_id = ? ${ITEM_ORDER}`, s.id);
+  return liveItems(db, s.business_id, s.user_id, s.from_ts, s.to_ts);
+}
+
+/**
  * Called before anyone takes or pays out money in the restaurant: an unclosed
  * shift from an earlier day must be closed first.
  */
@@ -105,15 +129,16 @@ async function unpaidOrders(db: D1Database, business: string) {
 export async function myShift(ctx: Ctx) {
   const business = shiftBusiness(ctx.url.searchParams.get('business'));
   requireBiz(ctx, business, 'sell');
-  const [shift, unpaid, people, recent, times] = await Promise.all([
-    openShift(ctx.db, business, ctx.user.id), unpaidOrders(ctx.db, business), receivers(ctx.db, business),
+  const shift = await openShift(ctx.db, business, ctx.user.id);
+  const [unpaid, people, recent, times, items] = await Promise.all([
+    unpaidOrders(ctx.db, business), receivers(ctx.db, business),
     all(ctx.db, `SELECT s.*, h.full_name AS handed_to_name FROM shift_closings s JOIN users h ON h.id = s.handed_to
                  WHERE s.business_id = ? AND s.user_id = ? ORDER BY s.closed_at DESC LIMIT 10`, business, ctx.user.id),
-    shiftTimesOf(ctx.db, business),
+    shiftTimesOf(ctx.db, business), liveItems(ctx.db, business, ctx.user.id, shift.from),
   ]);
   // The Admin's schedule: which shift it is now, and which one this person's work started in.
   const schedule = { times, now: shiftAt(times)?.name ?? null, started: shift.startedAt ? shiftAt(times, Date.parse(shift.startedAt))?.name ?? null : null };
-  return { ...shift, schedule, mustClose: Boolean(shift.firstDate && shift.firstDate < today()), unpaid, receivers: people, recent };
+  return { ...shift, items, schedule, mustClose: Boolean(shift.firstDate && shift.firstDate < today()), unpaid, receivers: people, recent };
 }
 
 export async function closeShift(ctx: Ctx) {
@@ -148,6 +173,10 @@ export async function closeShift(ctx: Ctx) {
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, business, ctx.user.id, shift.from, closedAt, shift.firstDate, shift.sales.count, shift.sales.total, shift.sales.credit, shift.expenses, startFloat,
     expected, total, total - expected, explanation, handedTo.id, unpaid.count, unpaid.total, ctx.user.id, closedAt, shiftName);
+  // What was sold in this shift, product by product, saved with the closing.
+  tx.run(`INSERT INTO shift_closing_items (closing_id, product_id, name, qty, total, total_slsh, sales) SELECT ?, product_id, name, qty, total, total_slsh, sales FROM (${ITEMS_SQL})`,
+    id, business, ctx.user.id, shift.from, closedAt);
+  tx.run('UPDATE shift_closings SET items_saved = 1 WHERE id = ?', id);
   for (const l of shift.lines) {
     tx.run(`INSERT INTO shift_closing_lines (id, closing_id, method_id, sales_in, collections, expenses_out, other, expected, counted, difference) VALUES (?,?,?,?,?,?,?,?,?,?)`,
       newId(), id, l.method_id, l.sales_in, l.collections, l.expenses_out, l.other, l.expected, l.counted, l.difference);
@@ -187,8 +216,11 @@ export async function getShift(ctx: Ctx) {
   if (!s) throw new HttpError(404, 'Not found');
   if (s.user_id !== ctx.user.id) requireBiz(ctx, s.business_id, 'reports');
   else requireBiz(ctx, s.business_id, 'sell');
-  const lines = await all(ctx.db, `SELECT l.*, pm.name AS method_name FROM shift_closing_lines l JOIN payment_methods pm ON pm.id = l.method_id WHERE closing_id = ? ORDER BY pm.sort`, s.id);
-  return { ...s, lines };
+  const [lines, items] = await Promise.all([
+    all(ctx.db, `SELECT l.*, pm.name AS method_name FROM shift_closing_lines l JOIN payment_methods pm ON pm.id = l.method_id WHERE closing_id = ? ORDER BY pm.sort`, s.id),
+    closingItems(ctx.db, s),
+  ]);
+  return { ...s, lines, items };
 }
 
 /** Owner/manager reopens a person's latest closing (with a reason); they then close it again. */
@@ -237,6 +269,38 @@ export async function shiftSummary(ctx: Ctx) {
       FROM shift_closings s WHERE s.business_id = ? AND s.status = 'closed' AND s.closed_at >= ? AND s.closed_at < ? GROUP BY 1 ORDER BY 1 DESC`, business, ...dayBounds(from, to)),
   ]);
   return { from, to, cashiers, days };
+}
+
+/**
+ * Products sold in closed shifts over a period, from what each closing saved: the whole period, or one
+ * cashier / one named shift (Morning, Evening …), and per named shift. A reopened closing is left out;
+ * its sales are in the closing that replaced it.
+ */
+export async function shiftProducts(ctx: Ctx) {
+  const q = ctx.url.searchParams;
+  const business = shiftBusiness(q.get('business'));
+  requireBiz(ctx, business, 'reports');
+  const from = q.get('from') || today().slice(0, 8) + '01';
+  const to = q.get('to') || today();
+  const where = [`c.business_id = ?`, `c.status = 'closed'`, `c.closed_at >= ?`, `c.closed_at < ?`];
+  const params: unknown[] = [business, ...dayBounds(from, to)];
+  const user = q.get('user');
+  if (user) { where.push('c.user_id = ?'); params.push(user); }
+  const name = q.get('shift');
+  if (name) { where.push(`COALESCE(c.shift_name, '') = ?`); params.push(name === '-' ? '' : name); }
+  const w = where.join(' AND ');
+  const [items, byShift, shifts, people, names] = await Promise.all([
+    all(ctx.db, `SELECT i.product_id, MAX(i.name) AS name, ROUND(SUM(i.qty), 3) AS qty, SUM(i.total) AS total,
+        CASE WHEN SUM(i.total_slsh IS NOT NULL) > 0 THEN SUM(COALESCE(i.total_slsh, 0)) END AS total_slsh, SUM(i.sales) AS sales, COUNT(DISTINCT c.id) AS shifts
+      FROM shift_closing_items i JOIN shift_closings c ON c.id = i.closing_id WHERE ${w} GROUP BY i.product_id ORDER BY qty DESC, name`, ...params),
+    all(ctx.db, `SELECT COALESCE(c.shift_name, '') AS shift_name, i.product_id, ROUND(SUM(i.qty), 3) AS qty, SUM(i.total) AS total
+      FROM shift_closing_items i JOIN shift_closings c ON c.id = i.closing_id WHERE ${w} GROUP BY 1, 2`, ...params),
+    first<any>(ctx.db, `SELECT COUNT(*) AS n, COALESCE(SUM(c.sales_total), 0) AS sales FROM shift_closings c WHERE ${w}`, ...params),
+    all(ctx.db, `SELECT DISTINCT u.id, u.full_name FROM shift_closings c JOIN users u ON u.id = c.user_id WHERE c.business_id = ? ORDER BY u.full_name`, business),
+    all<any>(ctx.db, `SELECT DISTINCT COALESCE(shift_name, '') AS name FROM shift_closings WHERE business_id = ? ORDER BY 1`, business),
+  ]);
+  return { from, to, user: user || null, shift: name || null, items, byShift, shifts: shifts?.n ?? 0, salesTotal: shifts?.sales ?? 0,
+    people, shiftNames: names.map((n) => n.name) };
 }
 
 // ── Month / year locks (owner) ──────────────────────────────────

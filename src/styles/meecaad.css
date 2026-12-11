@@ -600,3 +600,42 @@
 }
 .emp-calc__rows strong { white-space: nowrap; }
 .emp-back { width: auto !important; }
+
+/* Products sold in one shift */
+.shift-products tfoot td { border-top: 2px solid var(--border, #e5e7eb); }
+
+/* The printed shift report (ShiftReport.tsx): hidden on screen, alone on the paper when printed. */
+.print-sheet { display: none; }
+@media print {
+  body.printing-sheet > *:not(.print-sheet) { display: none !important; }
+  body.printing-sheet .print-sheet { display: block !important; }
+  body.printing-sheet, body.printing-sheet .print-sheet thead, body.printing-sheet .print-sheet tr { background: #fff !important; }
+  body.printing-sheet .print-sheet, body.printing-sheet .print-sheet * { visibility: visible !important; }
+  .print-sheet { color: #111; font: 11.5pt/1.4 'Inter', Arial, sans-serif; background: #fff; }
+  .print-sheet h1 { font-size: 17pt; margin: 2px 0 0; }
+  .print-sheet h2 { font-size: 11pt; text-transform: uppercase; letter-spacing: .06em; margin: 16px 0 6px; padding-bottom: 3px; border-bottom: 1.5px solid #111; }
+  .print-sheet .table-wrap { overflow: visible !important; border: none !important; box-shadow: none !important; }
+  .print-sheet table { width: 100%; border-collapse: collapse; font-size: 10.5pt; }
+  .print-sheet th, .print-sheet td { padding: 4px 6px !important; border: none !important; border-bottom: 1px solid #d4d4d4 !important; background: none !important; color: #111 !important; text-align: left; white-space: normal; }
+  .print-sheet th { font-size: 8.5pt; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1.5px solid #111 !important; }
+  .print-sheet .num { text-align: right !important; }
+  .print-sheet tfoot td { border-top: 1.5px solid #111 !important; border-bottom: none !important; }
+  .print-sheet tr { break-inside: avoid; }
+  .print-sheet .muted { color: #555 !important; }
+  .ps-head { display: flex; align-items: center; gap: 16px; padding-bottom: 10px; border-bottom: 2.5px solid #111; }
+  .ps-logo { height: 38px; width: auto; }
+  .ps-biz { font-size: 9.5pt; text-transform: uppercase; letter-spacing: .08em; color: #444; }
+  .ps-meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 18px; margin: 12px 0 0; }
+  .ps-meta--sum { grid-template-columns: repeat(4, 1fr); margin-top: 4px; }
+  .ps-meta dt { font-size: 8pt; text-transform: uppercase; letter-spacing: .05em; color: #555; }
+  .ps-meta dd { margin: 0; font-weight: 600; }
+  .ps-note { margin: 10px 0 0; }
+  .ps-sign { display: flex; gap: 40px; margin-top: 44px; break-inside: avoid; }
+  .ps-sign > div { flex: 1; font-size: 9.5pt; color: #333; }
+  .ps-sign span { display: block; border-bottom: 1px solid #111; height: 28px; margin-bottom: 4px; }
+  .ps-foot { margin-top: 18px; font-size: 8pt; color: #666; text-align: right; }
+}
+.slip-sub { margin: 6px 0 -4px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted, #64748b); }
+.shift-products-panel > summary { cursor: pointer; list-style: none; }
+.shift-products-panel > summary::-webkit-details-marker { display: none; }
+.shift-products-panel[open] > summary { margin-bottom: 10px; }

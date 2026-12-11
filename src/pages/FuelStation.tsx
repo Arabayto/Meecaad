@@ -16,6 +16,7 @@ import { Tabs } from '../components/Tabs';
 import { PageSkeleton } from '../components/LoadingSpinner';
 import { ExpenseCategories } from '../components/ExpenseCategories';
 import { ShiftTimes } from '../components/ShiftTimes';
+import { ProductsSold, ShiftReportSheet, printShiftReport, type ShiftReportData } from '../components/ShiftReport';
 import { ReminderSettings } from '../components/WhatsAppReminder';
 import { RateSettings } from '../components/RateSettings';
 import { Ledger } from './ReportsPage';
@@ -96,6 +97,12 @@ export function FuelSalesPage() {
             <section className="stat-grid"><Stat label="Sales this shift" value={String(s.count)} sub={`${fmtDuration(s.duration_min)} so far`} /></section>
           )}
           <NewSale rate={d.rate} customers={customers} onDone={reload} />
+          {d.items?.length > 0 && (
+            <div className="panel">
+              <div className="panel__header"><div><p>My shift</p><h2>Products sold</h2></div></div>
+              <ProductsSold items={d.items} showMoney={showMoney} />
+            </div>
+          )}
           <div className="panel">
             <div className="panel__header"><div><p>My shift</p><h2>Sales</h2></div></div>
             <SalesTable sales={d.sales} canVoid={can('void')} onVoid={setVoiding} showMoney={showMoney} />
@@ -326,21 +333,50 @@ function LiveBoard({ live, title, onChanged }: { live: any[]; title: string; onC
 
 /** A shift with all its sales: printable. */
 function ShiftSlip({ s, onClose }: { s: any; onClose: () => void }) {
+  const showMoney = !s.money_hidden;
   return (
     <Modal open onClose={onClose} title={`${s.shift_name} shift #${s.number} · ${s.user_name}`} width="lg"
-      footer={<button type="button" className="btn btn-primary" onClick={() => window.print()}><Printer size={16} /> Print</button>}>
-      <div className="print-area form-stack">
-        <img className="print-only print-logo" src="/logo-full.svg" alt="Meecaad" />
+      footer={<button type="button" className="btn btn-primary" onClick={printShiftReport}><Printer size={16} /> Print shift report</button>}>
+      <div className="form-stack">
         <h3 style={{ margin: 0 }}>Meecaad Fuel Station — {s.shift_name} shift #{s.number}</h3>
         <p className="small" style={{ margin: 0 }}>
           {s.user_name} · opened {fmtTime(s.opened_at)}{s.closed_at ? ` · closed ${fmtTime(s.closed_at)}${s.closed_by_name && s.closed_by_name !== s.user_name ? ` by ${s.closed_by_name}` : ''}` : ' · still open'} (Hargeisa time) · {fmtDuration(s.duration_min)}
         </p>
         <Collected s={s} methods={s.methods} />
         {s.note && <p style={{ margin: 0 }}><strong>Note:</strong> {s.note}</p>}
-        <SalesTable sales={s.sales} canVoid={false} showMoney={!s.money_hidden} />
+        <h4 className="slip-sub">Products sold in this shift</h4>
+        <ProductsSold items={s.items} showMoney={showMoney} />
+        <h4 className="slip-sub">Every sale</h4>
+        <SalesTable sales={s.sales} canVoid={false} showMoney={showMoney} />
       </div>
+      <ShiftReportSheet r={fuelReport(s)} />
     </Modal>
   );
+}
+
+/** A fuel shift as a printed shift report. Sales (no money figures) get the quantities only. */
+function fuelReport(s: any): ShiftReportData {
+  const showMoney = !s.money_hidden;
+  const methods: { id: string; name: string }[] = s.methods ?? [];
+  return {
+    business: 'Meecaad Fuel Station',
+    title: `Shift report — ${s.shift_name} shift #${s.number}`,
+    meta: [
+      ['Salesman', s.user_name],
+      ['Shift', `${s.shift_name} #${s.number}`],
+      ['Status', s.status === 'closed' ? 'Closed' : 'Still open'],
+      ['Opened', fmtTime(s.opened_at)],
+      ['Closed', s.closed_at ? `${fmtTime(s.closed_at)}${s.closed_by_name && s.closed_by_name !== s.user_name ? ` by ${s.closed_by_name}` : ''}` : '—'],
+      ['Duration', fmtDuration(s.duration_min)],
+    ],
+    items: s.items ?? [],
+    showMoney,
+    summary: showMoney
+      ? [['Sales recorded', String(s.count)], ...methods.map((m) => [m.name, money(s.by_method?.[m.id] ?? 0)] as [string, string]), ['Customer debts', money(s.debts)], ['Total collected', money(s.sold)]]
+      : [['Sales recorded', String(s.count)]],
+    notes: s.note ? [`Note: ${s.note}`] : [],
+    signatures: [`Salesman — ${s.user_name}`, 'Received by'],
+  };
 }
 
 // ── Shifts ──────────────────────────────────────────────────────

@@ -149,6 +149,20 @@ async function salesOf(db: D1Database, shiftId: string) {
     JOIN users u ON u.id = f.created_by LEFT JOIN users v ON v.id = f.voided_by WHERE f.shift_id = ? ORDER BY f.created_at DESC`, shiftId);
 }
 
+/**
+ * What one fuel shift sold, product by product (Petrol 120 L, Oil 3 …), from that shift's own sales;
+ * cancelled sales are left out. Money: dollars for every product, and Shillings for products priced in Shillings.
+ */
+async function itemsOf(db: D1Database, shiftId: string) {
+  return all<any>(db, `SELECT f.item_id AS product_id, COALESCE(MAX(f.item_name), MAX(i.name), 'Sale without a product') AS name, MAX(i.unit) AS unit,
+      ROUND(SUM(COALESCE(f.qty, 0)), 3) AS qty, SUM(f.amount) AS total,
+      CASE WHEN SUM(f.price_currency = 'SLSH') > 0 THEN SUM(CASE WHEN f.price_currency = 'SLSH' THEN f.slsh_amount END) END AS total_slsh,
+      COUNT(*) AS sales
+    FROM duty_sales f LEFT JOIN fuel_items i ON i.id = f.item_id WHERE f.shift_id = ? AND f.status = 'completed'
+    GROUP BY f.item_id, CASE WHEN f.item_id IS NULL THEN f.item_name END ORDER BY qty DESC, name`, shiftId);
+}
+const hideItemMoney = (rows: any[]) => rows.map((r) => ({ ...r, total: null, total_slsh: null }));
+
 async function currentRate(db: D1Database) {
   return rateOf(db, 'fuel', today());
 }
@@ -173,10 +187,11 @@ export async function current(ctx: Ctx) {
     rate, times, suggested: shiftAt(times)?.name ?? null, owner: ctx.user.owner, seesMoney: money,
     mine: mine ? decorate(mine, t.get(mine.id), times) : null,
     sales: mine ? await salesOf(ctx.db, mine.id) : [],
+    items: mine ? await itemsOf(ctx.db, mine.id) : [],
     last: last ? decorate(last, lastT, times) : null,
     live,
   };
-  if (!money) { out.mine = hideShiftMoney(out.mine); out.last = hideShiftMoney(out.last); out.sales = hideSaleMoney(out.sales); }
+  if (!money) { out.mine = hideShiftMoney(out.mine); out.last = hideShiftMoney(out.last); out.sales = hideSaleMoney(out.sales); out.items = hideItemMoney(out.items); }
   return out;
 }
 
@@ -332,9 +347,11 @@ export async function getShift(ctx: Ctx) {
   const s = await first<any>(ctx.db, `${SHIFT_SELECT} WHERE s.id = ?`, ctx.params.id);
   if (!s) throw new HttpError(404, 'Not found');
   if (s.user_id !== ctx.user.id) requireBiz(ctx, B, 'reports');
-  const [t, sales, times, methods] = await Promise.all([totals(ctx.db, 's.id = ?', s.id), salesOf(ctx.db, s.id), shiftTimes(ctx.db), all(ctx.db, 'SELECT id, name FROM payment_methods WHERE active = 1 ORDER BY sort')]);
-  if (!seesMoney(ctx.user, B)) return { ...hideShiftMoney(decorate(s, t.get(s.id), times)), sales: hideSaleMoney(sales), methods };
-  return { ...decorate(s, t.get(s.id), times), sales, methods };
+  const [t, sales, times, methods, items] = await Promise.all([totals(ctx.db, 's.id = ?', s.id), salesOf(ctx.db, s.id), shiftTimes(ctx.db),
+    all(ctx.db, 'SELECT id, name FROM payment_methods WHERE active = 1 ORDER BY sort'), itemsOf(ctx.db, s.id)]);
+  // Sales see how much of each product went out, not the money.
+  if (!seesMoney(ctx.user, B)) return { ...hideShiftMoney(decorate(s, t.get(s.id), times)), sales: hideSaleMoney(sales), items: hideItemMoney(items), methods };
+  return { ...decorate(s, t.get(s.id), times), sales, items, methods };
 }
 
 // ── Numbers for decisions (dashboard and reports) ───────────────
